@@ -51,7 +51,7 @@ Si preferís YAML, el tipo es `custom:mi-byd-card`.
 - Si bloquear y desbloquear son dos botones separados, usá "Acción: bloquear" y "Acción: desbloquear", y poné el sensor de estado en "Cerradura".
 - Debajo de cada selector vas a ver el valor actual y cómo lo lee la tarjeta. Si lo lee al revés, marcá **Invertir** (no aplica a entidades `lock.`).
 - Para ver los botones de **valija** y **apagado** arriba de la imagen, hay que activarlos en el editor.
-- Si tu auto solo informa el estado de la valija (sin abrir ni cerrar), mapeá "Estado de la valija": se muestra en la pestaña Vehículo.
+- Si tu auto solo informa el estado de la valija (sin abrir ni cerrar), mapeá "Valija (estado)": se muestra en la pestaña Vehículo.
 - La ventilación de asientos funciona aunque no tengas calefacción de asientos.
 - Lo que no entre en ningún casillero va en **Datos extra** (pestaña Vehículo) o en **Acciones externas** (en la tarjeta figuran como **Más acciones**). Las acciones externas se ejecutan al tocarlas, sin pedir confirmación.
 
