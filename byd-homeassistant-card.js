@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.0.1";
+const CARD_VERSION = "1.0.2";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -938,7 +938,7 @@ const ENTITY_SLOTS = [
       slot("speed", "Velocidad", "Speed", VALUE_DOMAINS),
       slot("odometer", "Odómetro", "Odometer", VALUE_DOMAINS),
       slot("online", "En línea", "Online", ["binary_sensor", "sensor"], { invertible: true }),
-      slot("flash_lights", "Acción: guiño de luces", "Action: flash lights", ACTION_DOMAINS),
+      slot("flash_lights", "Acción: ráfaga de luces", "Action: flash lights", ACTION_DOMAINS),
       slot("find_car", "Acción: buscar auto", "Action: find car", ACTION_DOMAINS),
       slot("shutdown_vehicle", "Acción: apagar vehículo", "Action: shut down", ACTION_DOMAINS),
     ],
@@ -1395,7 +1395,7 @@ const EXTRA_I18N = {
   },
   "es": {
     "find_car": "Buscar auto",
-    "flash_lights": "Guiño de luces",
+    "flash_lights": "Ráfaga de luces",
     "windows": "Vidrios",
     "close_windows": "Cerrar vidrios",
     "open_trunk": "Abrir valija",
@@ -3803,8 +3803,8 @@ class Byd3DCard extends HTMLElement {
           this._t("category_climate"),
           `
             <div class="metrics-grid climate-metrics">
-              ${this._metric(this._t("ac"), climateKnown ? this._t(climateIsOn ? "yes" : "no") : this._t("not_available"))}
-              ${this._metric(this._t("battery_heat"), this._boolLabel(batteryHeatState?.state))}
+              ${this._metric(this._t("ac"), climateKnown ? this._t(climateIsOn ? "state_on" : "state_off") : this._t("not_available"))}
+              ${this._metric(this._t("battery_heat"), ["on", "off"].includes(batteryHeatState?.state) ? this._t(`state_${batteryHeatState.state}`) : this._t("not_available"))}
               ${this._metric(this._t("interior_temp"), this._value("cabin_temp", "°C"))}
               ${this._metric(this._t("exterior_temp"), this._value("exterior_temp", "°C"))}
             </div>
@@ -5927,7 +5927,18 @@ class Byd3DCard extends HTMLElement {
         }
         .climate-btn[disabled]:not(.climate-btn-temp) { opacity: .4; cursor: default; }
         .extra-metric { cursor: pointer; }
-        @media (max-width: 520px) { .custom-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        /* La tarjeta puede ser angosta en una pantalla ancha: nada depende del ancho de pantalla
+           y ningun texto se sale de su caja. */
+        .metric, .metric label, .metric strong, .seat-control, .seat-title, .seat-level, .custom-entity-state { min-width: 0; max-width: 100%; box-sizing: border-box; overflow-wrap: anywhere; }
+        .metric label, .climate-metrics .metric label { font-size: 13px; line-height: 1.15; }
+        .metric strong, .climate-metrics .metric strong { font-size: 18px; line-height: 1.15; }
+        .metric.extra-metric strong { font-size: 16px; }
+        .climate-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .vehicle-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr)); }
+        .seat-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16em), 1fr)); }
+        .seat-title { font-size: 15px; }
+        .seat-level { padding: 3px 2px; font-size: 13px; line-height: 1.1; }
+        .custom-actions-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); }
         .hero-lock-badge.unknown, .hero-trunk-badge.trunk-unknown { opacity: .65; }
       </style>
     `;
@@ -6323,19 +6334,23 @@ class Byd3DCard extends HTMLElement {
   _extraValue(stateObj) {
     const raw = stateObj?.state;
     if (raw === undefined || raw === null || ["", "unknown", "unavailable"].includes(raw)) return "-";
-    // Home Assistant ya formatea fechas y sensores binarios en el idioma del usuario.
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
+      // Fecha corta (04/12 08:14) para que entre en la caja.
+      const date = new Date(raw);
+      if (!Number.isNaN(date.getTime())) {
+        const year = date.getFullYear() === new Date().getFullYear() ? {} : { year: "2-digit" };
+        const day = date.toLocaleDateString(this._language(), { day: "2-digit", month: "2-digit", ...year });
+        const time = date.toLocaleTimeString(this._language(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+        return `${day} ${time}`;
+      }
+    }
+    // Home Assistant ya formatea los sensores binarios en el idioma del usuario.
     if (typeof this._hass?.formatEntityState === "function") {
       const text = this._hass.formatEntityState(stateObj);
       if (text && text !== raw) return text;
     }
     if (raw === "on") return this._t("state_on");
     if (raw === "off") return this._t("state_off");
-    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
-      const date = new Date(raw);
-      if (!Number.isNaN(date.getTime())) {
-        return date.toLocaleString(this._language(), { dateStyle: "short", timeStyle: "short" });
-      }
-    }
     return this._formatState(stateObj, "", 2);
   }
 
