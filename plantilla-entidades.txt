@@ -1,0 +1,8 @@
+{% set ids = integration_entities('byd_vehicle') %}
+{% if ids | count == 0 %}
+{% set ids = states | map(attribute='entity_id') | select('search', 'byd') | list %}
+{% endif %}
+Total: {{ ids | count }}
+{% for id in ids | sort %}
+{{ id }} | {{ state_attr(id, 'friendly_name') }} | {{ states(id) }} {{ state_attr(id, 'unit_of_measurement') or '' }} | {{ state_attr(id, 'options') or state_attr(id, 'hvac_modes') or '' }}
+{% endfor %}

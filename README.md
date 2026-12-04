@@ -1,0 +1,122 @@
+# Mi BYD Card
+
+Tarjeta de Home Assistant para autos BYD que funciona con **tus propias entidades**. Es una versión de [BYD-CARD](https://github.com/moshiko2312/BYD-CARD) (licencia MIT). Es un solo archivo, con los idiomas incluidos.
+
+## Instalación
+
+Elegí **una** de las tres formas.
+
+### A. Home Assistant 2026.11 o más nuevo (Marketplace)
+
+1. Entrá con un usuario administrador a **Ajustes → Marketplace**.
+2. Arriba a la derecha, tocá **Add from link** (agregar desde enlace).
+3. Pegá `https://github.com/flavioteuy/byd-homeassistant-card` y tocá **Add**. Si pide el tipo, elegí **Dashboard** (panel).
+4. Si pide conectar GitHub, seguí los pasos que muestra.
+5. Elegí **Mi BYD Card** en la lista → **Install** → **Install**.
+6. Recargá el navegador (en el celular, cerrá y abrí la app).
+
+El recurso se agrega solo. Si manejás los recursos por YAML, copiá la dirección que muestra la ventana de instalación.
+
+### B. Versiones anteriores, con HACS
+
+1. HACS → menú ⋮ → **Repositorios personalizados**.
+2. Repositorio: `https://github.com/flavioteuy/byd-homeassistant-card` · Tipo: **Dashboard** → Agregar.
+3. Buscá **Mi BYD Card** → Descargar.
+4. Recargá el navegador.
+
+### C. Manual
+
+1. Bajá [`byd-homeassistant-card.js`](byd-homeassistant-card.js) y copialo a `/config/www/` (si la carpeta `www` no existía, reiniciá Home Assistant).
+2. Ajustes → Paneles → menú ⋮ → **Recursos** → Agregar recurso:
+   - URL: `/local/byd-homeassistant-card.js?v=1`
+   - Tipo: **Módulo JavaScript**
+   - Si no ves "Recursos", activá el modo avanzado en tu perfil.
+3. Recargá el navegador.
+
+Cuando reemplaces el archivo por una versión nueva, cambiá `?v=1` por `?v=2`, y así sucesivamente.
+
+## Agregar la tarjeta
+
+1. En tu panel: **Editar → Agregar tarjeta → Mi BYD Card**.
+2. En el editor, abrí **Mis entidades** y elegí cada una.
+3. Guardá.
+
+Si preferís YAML, el tipo es `custom:mi-byd-card`.
+
+## Cómo conectar tus entidades
+
+- Dejá vacío lo que tu auto no tenga: ese control no aparece o queda apagado.
+- Las **acciones** aceptan botón, script, escena, automatización, switch, cover o lock.
+- **Puertas, vidrios y valija** aceptan varias entidades. Si una está abierta, se muestra abierto.
+- Si bloquear y desbloquear son dos botones separados, usá "Acción: bloquear" y "Acción: desbloquear", y poné el sensor de estado en "Cerradura".
+- Debajo de cada selector vas a ver el valor actual y cómo lo lee la tarjeta. Si lo lee al revés, marcá **Invertir** (no aplica a entidades `lock.`).
+- Para ver los botones de **valija** y **apagado** arriba de la imagen, hay que activarlos en el editor.
+- Lo que no entre en ningún casillero va en **Datos extra** (pestaña Vehículo) o en **Acciones externas**.
+
+### Listar todas tus entidades
+
+En **Herramientas para desarrolladores → Plantilla**, pegá el contenido de [`plantilla-entidades.txt`](plantilla-entidades.txt). Antes de compartir el resultado, borrá el VIN, la matrícula o las coordenadas si aparecen.
+
+## Foto de tu auto
+
+El dibujo que trae es genérico. Para usar una foto (mejor PNG con fondo transparente), copiala a `/config/www/mi-auto.png` y poné `/local/mi-auto.png` en "Imagen del vehículo".
+
+Los otros perfiles usan las imágenes de la original: si las querés, copiá los PNG de su carpeta `dist` a `/config/www/mi-byd-card/` y poné `/local/mi-byd-card` en "Ruta base para imágenes de perfil".
+
+## Ejemplo en YAML
+
+Los nombres de entidades son inventados: reemplazalos por los tuyos.
+
+```yaml
+type: custom:mi-byd-card
+title: BYD e2
+vehicle_profile: e2
+language: es
+currency: $U
+show_charging_cost: true
+charging_cost_per_kwh: 0
+show_trunk_button: true
+require_unlock_pin: false
+entities:
+  battery: sensor.mi_auto_bateria
+  range: sensor.mi_auto_autonomia
+  charging: binary_sensor.mi_auto_cargando
+  lock: lock.mi_auto
+  doors:
+    - binary_sensor.mi_auto_puerta_conductor
+    - binary_sensor.mi_auto_puerta_acompanante
+  trunk_lid: binary_sensor.mi_auto_valija
+  open_trunk: button.mi_auto_abrir_valija
+  climate: climate.mi_auto
+  location: device_tracker.mi_auto
+  tire_fl: sensor.mi_auto_presion_di
+invert: []
+extra_entities:
+  - entity: sensor.mi_auto_bateria_12v
+    name: Batería 12 V
+```
+
+Opciones que solo se cambian por YAML:
+
+| Opción | Para qué |
+|---|---|
+| `charging_active_states: ["1"]` | Si tu sensor de carga usa códigos o textos raros |
+| `climate_hvac_mode: cool` | Forzar el modo al encender el A/C |
+| `climate_preset_cool` / `climate_preset_heat` | Nombres de los presets de frío y calor máximo |
+| `entity_prefix: xxx` | Autocompletar entidades llamadas `dominio.xxx_nombre` (nombres de `hass-byd-vehicle`) |
+| `hybrid: true` | Mostrar combustible |
+
+## Diferencias con la original
+
+- **No adivina entidades.** La original, si faltaba una, podía tomar cualquier otra de la casa con nombre parecido (por ejemplo la cerradura de una puerta, o la batería de un teléfono).
+- **No fuerza actualizaciones.** La original pedía actualizar las entidades cada 25 segundos; con integraciones que consultan la nube eso puede gastar batería del auto. Acá viene en 0 y se puede cambiar.
+- Se puede mapear todo desde el editor.
+
+## A tener en cuenta
+
+- El PIN solo protege los botones de la tarjeta. Quien tenga acceso a Home Assistant puede accionar la cerradura por otro lado.
+- El costo de carga mensual se acumula en cada navegador por separado (igual que en la original).
+
+## Licencia
+
+MIT. Basada en [BYD-CARD](https://github.com/moshiko2312/BYD-CARD) de moshiko2312; ver [`LICENSE`](LICENSE).
