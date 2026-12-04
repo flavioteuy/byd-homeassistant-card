@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.0.0";
+const CARD_VERSION = "1.0.1";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -1388,7 +1388,10 @@ const EXTRA_I18N = {
     "read_active_unavailable": "no data",
     "read_fault_on": "reads as FAULT",
     "read_fault_off": "reads as OK",
-    "read_fault_unavailable": "no data"
+    "read_fault_unavailable": "no data",
+    "seat_vent_title": "Seat ventilation",
+    "seat_vent_short": "Ventilation",
+    "trunk_label": "Trunk"
   },
   "es": {
     "find_car": "Buscar auto",
@@ -1444,7 +1447,13 @@ const EXTRA_I18N = {
     "read_active_unavailable": "sin dato",
     "read_fault_on": "se lee: FALLA",
     "read_fault_off": "se lee: OK",
-    "read_fault_unavailable": "sin dato"
+    "read_fault_unavailable": "sin dato",
+    "seat_vent_title": "Ventilación de asientos",
+    "seat_vent_short": "Ventilación",
+    "trunk_label": "Valija",
+    "external_actions_title": "Más acciones",
+    "external_actions_subtitle": "Tocá una acción para ejecutarla",
+    "open_external_actions": "Más acciones"
   }
 };
 
@@ -3058,7 +3067,8 @@ class Byd3DCard extends HTMLElement {
     const state = String(stateObj.state || "").trim().toLowerCase();
     const unit = stateObj.attributes?.unit_of_measurement;
 
-    if (!state || state === "unknown" || state === "unavailable") {
+    const neverUsed = state === "unknown" && ["button", "input_button", "scene"].includes(domain);
+    if (!state || (state === "unknown" && !neverUsed) || state === "unavailable") {
       return { tone: "unavailable", label: this._t("state_unavailable"), active: false };
     }
 
@@ -3417,29 +3427,21 @@ class Byd3DCard extends HTMLElement {
     const srsState = this._state("srs");
     const svsState = this._state("svs");
     const seatHeatSection = [
-      this._renderSeatHeatControl("driver_seat_heat", this._t("seat_driver")),
-      (() => {
-        const passengerHeat = this._renderSeatHeatControl("passenger_seat_heat", this._t("seat_passenger"));
-        if (this._showVentRow("passenger_seat_ventilation")) {
-          const passengerCool = this._renderSeatHeatControl(
-            "passenger_seat_ventilation",
-            this._t("seat_passenger") + " (" + this._t("seat_mode_cool") + ")"
-          );
-          return passengerHeat + passengerCool;
-        }
-        return passengerHeat;
-      })(),
-      (() => {
-        if (!this._showVentRow("driver_seat_ventilation")) return "";
-        const driverCool = this._renderSeatHeatControl(
-          "driver_seat_ventilation",
-          this._t("seat_driver") + " (" + this._t("seat_mode_cool") + ")"
-        );
-        return driverCool;
-      })(),
-      this._renderSeatHeatControl("rear_left_seat_heat", this._t("seat_rear_left")),
-      this._renderSeatHeatControl("rear_right_seat_heat", this._t("seat_rear_right")),
+      ["driver_seat_heat", "seat_driver"],
+      ["passenger_seat_heat", "seat_passenger"],
+      ["driver_seat_ventilation", "seat_driver"],
+      ["passenger_seat_ventilation", "seat_passenger"],
+      ["rear_left_seat_heat", "seat_rear_left"],
+      ["rear_right_seat_heat", "seat_rear_right"],
     ]
+      .map(([key, label]) => {
+        if (!key.endsWith("_ventilation")) return this._renderSeatHeatControl(key, this._t(label));
+        if (!this._showVentRow(key)) return "";
+        // "(Ventilación)" solo hace falta si el mismo asiento tiene también calefacción.
+        const alsoHeat = Boolean(this._state(key.replace("_ventilation", "_heat")));
+        const suffix = alsoHeat ? ` (${this._t("seat_mode_cool")})` : "";
+        return this._renderSeatHeatControl(key, this._t(label) + suffix);
+      })
       .filter(Boolean)
       .join("");
 
@@ -3467,15 +3469,17 @@ class Byd3DCard extends HTMLElement {
       return "cool";
     })();
     const seatKeys = [...SEAT_KEYS];
-    const seatHeatStates = seatKeys
-      .map((key) => {
-        const override = this._seatUiOverrides?.[key];
-        const overrideIsFresh = override && Date.now() - override.ts < 12000;
-        return overrideIsFresh ? override.option : this._state(key)?.state;
-      })
-      .filter((v) => v !== undefined && v !== null && String(v).trim() !== "");
-    const seatHeatActive = seatHeatStates.some((v) => this._isSeatHeatActive(v));
-    const seatHasCooling = this._isSeatCoolingEnabled() && seatHeatStates.some((v) => this._isSeatCoolingOption(v));
+    const seatValue = (key) => {
+      const override = this._seatUiOverrides?.[key];
+      const overrideIsFresh = override && Date.now() - override.ts < 12000;
+      return overrideIsFresh ? override.option : this._state(key)?.state;
+    };
+    const activeSeats = seatKeys.filter((key) => this._isSeatHeatActive(seatValue(key)));
+    const seatHeatActive = activeSeats.length > 0;
+    const seatOnlyVent = seatHeatActive && activeSeats.every((key) => key.endsWith("_ventilation"));
+    const seatHasCooling = activeSeats.some(
+      (key) => key.endsWith("_ventilation") || (this._isSeatCoolingEnabled() && this._isSeatCoolingOption(seatValue(key)))
+    );
 
     const batteryRaw = toNumber(batteryState?.state);
     const battery = clamp(batteryRaw ?? 0, 0, 100);
@@ -3624,8 +3628,8 @@ class Byd3DCard extends HTMLElement {
     }
     if (seatHeatActive) {
       const seatTone = seatHasCooling ? "cold" : "hot";
-      const seatIcon = seatHasCooling ? "mdi:snowflake" : "mdi:car-seat-heater";
-      const seatLabel = seatHasCooling ? this._t("seat_climate") : this._t("seat_heating");
+      const seatIcon = seatOnlyVent ? "mdi:car-seat-cooler" : seatHasCooling ? "mdi:snowflake" : "mdi:car-seat-heater";
+      const seatLabel = seatOnlyVent ? this._t("seat_vent_short") : seatHasCooling ? this._t("seat_climate") : this._t("seat_heating");
       pushIndicator("seat_heat", seatIcon, seatLabel, seatTone, canControlSeatHeat);
     }
     if (doorsState?.state === "on") {
@@ -3708,7 +3712,7 @@ class Byd3DCard extends HTMLElement {
     const heroTrunkBadge =
       this._isTrunkButtonVisible() && (trunkIntent || trunkState)
         ? `
-        <div class="hero-trunk-badge ${trunkIntent ? "actionable" : ""} ${trunkTone}" title="${trunkState === "on" ? this._t("close_trunk") : this._t("open_trunk")}" data-hero-trunk>
+        <div class="hero-trunk-badge ${trunkIntent ? "actionable" : ""} ${trunkTone}" title="${!trunkIntent ? `${this._t("trunk_label")}: ${this._trunkLabel(trunkState)}` : trunkState === "on" ? this._t("close_trunk") : this._t("open_trunk")}" data-hero-trunk>
           <ha-icon icon="mdi:car-back"></ha-icon>
         </div>
       `
@@ -3831,7 +3835,7 @@ class Byd3DCard extends HTMLElement {
               seatHeatSection
                 ? `
             <div class="seat-wrap">
-              <div class="seat-header"><ha-icon icon="mdi:car-seat-heater"></ha-icon><span>${this._isSeatCoolingEnabled() ? this._t("seat_climate") : this._t("seat_heating")}</span></div>
+              <div class="seat-header"><ha-icon icon="${this._seatSectionKind() === "vent" ? "mdi:car-seat-cooler" : "mdi:car-seat-heater"}"></ha-icon><span>${this._seatSectionTitle()}</span></div>
               <div class="seat-grid">${seatHeatSection}</div>
             </div>
             `
@@ -3848,6 +3852,7 @@ class Byd3DCard extends HTMLElement {
               <div class="metrics-grid vehicle-metrics">
               ${this._metric(this._t("doors"), this._openClosedLabel(doorsState?.state, true))}
               ${this._metric(this._t("windows"), this._openClosedLabel(windowsState?.state))}
+              ${this._mapped("trunk_lid").length ? this._metric(this._t("trunk_label"), this._trunkLabel(this._state("trunk_lid")?.state)) : ""}
               ${this._metric(this._t("lock"), this._boolLabel(lockState?.state))}
               ${this._metric(this._t("online"), this._boolLabel(onlineState?.state))}
               ${this._metric(this._t("speed"), this._value("speed", this._t("speed_kmh")))}
@@ -5922,6 +5927,7 @@ class Byd3DCard extends HTMLElement {
         }
         .climate-btn[disabled]:not(.climate-btn-temp) { opacity: .4; cursor: default; }
         .extra-metric { cursor: pointer; }
+        @media (max-width: 520px) { .custom-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
         .hero-lock-badge.unknown, .hero-trunk-badge.trunk-unknown { opacity: .65; }
       </style>
     `;
@@ -6314,14 +6320,54 @@ class Byd3DCard extends HTMLElement {
     return unit ? `${text} ${unit}` : text;
   }
 
+  _extraValue(stateObj) {
+    const raw = stateObj?.state;
+    if (raw === undefined || raw === null || ["", "unknown", "unavailable"].includes(raw)) return "-";
+    // Home Assistant ya formatea fechas y sensores binarios en el idioma del usuario.
+    if (typeof this._hass?.formatEntityState === "function") {
+      const text = this._hass.formatEntityState(stateObj);
+      if (text && text !== raw) return text;
+    }
+    if (raw === "on") return this._t("state_on");
+    if (raw === "off") return this._t("state_off");
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(raw)) {
+      const date = new Date(raw);
+      if (!Number.isNaN(date.getTime())) {
+        return date.toLocaleString(this._language(), { dateStyle: "short", timeStyle: "short" });
+      }
+    }
+    return this._formatState(stateObj, "", 2);
+  }
+
+  /* "vent": solo ventilación; "mixed": calefacción y ventilación; "heat": el resto. */
+  _seatSectionKind() {
+    const shown = [...SEAT_KEYS].filter(
+      (key) => this._state(key) && (!key.endsWith("_ventilation") || this._showVentRow(key))
+    );
+    const vent = shown.filter((key) => key.endsWith("_ventilation")).length;
+    if (!vent) return "heat";
+    return vent === shown.length ? "vent" : "mixed";
+  }
+
+  _seatSectionTitle() {
+    const kind = this._seatSectionKind();
+    if (kind === "vent") return this._t("seat_vent_title");
+    if (kind === "mixed" || this._isSeatCoolingEnabled()) return this._t("seat_climate");
+    return this._t("seat_heating");
+  }
+
+  _trunkLabel(state) {
+    if (state !== "on" && state !== "off") return this._t("not_available");
+    if (this._language() === "es") return state === "on" ? "Abierta" : "Cerrada";
+    return this._t(state === "on" ? "state_open" : "state_closed");
+  }
+
   _extraMetricsMarkup() {
     return normalizeExtraEntities(this._config.extra_entities)
       .map(({ entity, name }) => {
         const st = this._hass?.states?.[entity];
         const label = name || st?.attributes?.friendly_name || entity;
-        let value = this._formatState(st, "", 2);
-        if (st?.state === "on") value = this._t("state_on");
-        if (st?.state === "off") value = this._t("state_off");
+        const value = this._extraValue(st);
         return `<div class="metric extra-metric" data-more-info="${escapeHtml(entity)}"><label>${escapeHtml(label)}</label><strong>${escapeHtml(value)}</strong></div>`;
       })
       .join("");
