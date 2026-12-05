@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.0.2";
+const CARD_VERSION = "1.1.0";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -884,6 +884,7 @@ const ENTITY_SLOTS = [
       slot("battery", "Batería (%)", "Battery (%)", VALUE_DOMAINS),
       slot("range", "Autonomía", "Range", VALUE_DOMAINS),
       slot("charging", "Estado de carga", "Charging state", ["binary_sensor", "sensor", "switch", "input_boolean"]),
+      slot("charge_remaining", "Tiempo restante de carga", "Charge time remaining", VALUE_DOMAINS),
       slot("charging_energy", "Energía cargada (kWh)", "Charged energy (kWh)", VALUE_DOMAINS),
       slot("charging_type", "Tipo de carga AC/DC", "Charging type AC/DC", ["sensor", "binary_sensor", "select", "input_select"]),
       slot("battery_power", "Potencia de batería", "Battery power", VALUE_DOMAINS),
@@ -1391,7 +1392,10 @@ const EXTRA_I18N = {
     "read_fault_unavailable": "no data",
     "seat_vent_title": "Seat ventilation",
     "seat_vent_short": "Ventilation",
-    "trunk_label": "Trunk"
+    "trunk_label": "Trunk",
+    "charge_remaining_label": "Remaining",
+    "charge_end_label": "Ends",
+    "charge_tomorrow": "tomorrow"
   },
   "es": {
     "find_car": "Buscar auto",
@@ -1453,7 +1457,10 @@ const EXTRA_I18N = {
     "trunk_label": "Valija",
     "external_actions_title": "Más acciones",
     "external_actions_subtitle": "Tocá una acción para ejecutarla",
-    "open_external_actions": "Más acciones"
+    "open_external_actions": "Más acciones",
+    "charge_remaining_label": "Restante",
+    "charge_end_label": "Termina",
+    "charge_tomorrow": "mañana"
   }
 };
 
@@ -4115,6 +4122,7 @@ class Byd3DCard extends HTMLElement {
       <ha-card>
         <div class="wrap ${lowBattery ? "low" : ""}" style="--byd-hero-title-size:${titleFontSize}px;">
           <div class="hero-title">${escapeHtml(title)}</div>
+          ${this._chargeEtaMarkup()}
           <div class="hero">
             <img class="car-image ${isAtto3Family ? "car-image-atto3" : ""}" src="${escapeHtml(imageUrl)}" data-fallback="${escapeHtml(profile.image)}" alt="${escapeHtml(profile.label)}" />
             <div class="hero-overlay">
@@ -5937,6 +5945,10 @@ class Byd3DCard extends HTMLElement {
         .vehicle-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr)); }
         .seat-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16em), 1fr)); }
         .seat-title { font-size: 15px; }
+        .charge-eta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0 auto 8px; padding: 7px 12px; border-radius: 12px; border: 1px solid rgba(110,231,160,.45); background: rgba(46,160,96,.18); color: #e6fff0; font-size: 14px; font-weight: 700; text-align: center; }
+        .charge-eta ha-icon { --mdc-icon-size: 18px; width: 18px; height: 18px; color: #7df0a8; }
+        .charge-eta-item { min-width: 0; overflow-wrap: anywhere; }
+        .charge-eta-item strong { font-size: 16px; font-weight: 900; color: #fff; white-space: nowrap; }
         .seat-level { padding: 3px 2px; font-size: 13px; line-height: 1.1; }
         .custom-actions-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5em), 1fr)); }
         .hero-lock-badge.unknown, .hero-trunk-badge.trunk-unknown { opacity: .65; }
@@ -6399,6 +6411,94 @@ class Byd3DCard extends HTMLElement {
 
   _showMoreInfo(entityId) {
     this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
+
+  /* Tiempo que falta de carga. Acepta minutos (u horas/segundos según la unidad),
+     "02:35", "2 h 35 min" o la fecha y hora de fin. */
+  _chargeRemaining(stateObj) {
+    const raw = String(stateObj?.state ?? "").trim();
+    const value = raw.toLowerCase();
+    if (!value || ["unknown", "unavailable", "none", "-", "--", "n/a"].includes(value)) return null;
+    const updated = Date.parse(stateObj.last_updated || stateObj.last_changed || "");
+    const base = Number.isNaN(updated) ? Date.now() : updated;
+    const fromMinutes = (total) => {
+      const minutes = Math.round(total);
+      // 0, negativos o más de una semana son valores de "sin dato".
+      return minutes > 0 && minutes <= 10080 ? { minutes, end: base + minutes * 60000 } : null;
+    };
+
+    if (/^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}/.test(value)) {
+      const end = Date.parse(raw);
+      if (Number.isNaN(end) || end <= Date.now()) return null;
+      return { minutes: Math.ceil((end - Date.now()) / 60000), end };
+    }
+
+    const number = Number(value.replace(",", "."));
+    if (Number.isFinite(number)) {
+      const unit = String(stateObj.attributes?.unit_of_measurement || "").trim().toLowerCase();
+      if (/^(s|sec|secs|seg|segundos|seconds)$/.test(unit)) return fromMinutes(number / 60);
+      if (/^(h|hr|hrs|hora|horas|hour|hours)$/.test(unit)) return fromMinutes(number * 60);
+      if (/^(d|día|días|dia|dias|day|days)$/.test(unit)) return fromMinutes(number * 1440);
+      return fromMinutes(number);
+    }
+
+    const clock = value.match(/^(\d{1,3}):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/) || value.match(/^(\d{1,3})\s*h\s*([0-5]?\d)$/);
+    if (clock) return fromMinutes(Number(clock[1]) * 60 + Number(clock[2]));
+
+    const part = (units) => {
+      const found = value.match(new RegExp(`(\\d+(?:[.,]\\d+)?)\\s*(?:${units})(?![a-zñ])`));
+      return found ? Number(found[1].replace(",", ".")) : null;
+    };
+    const days = part("d|días?|dias?|days?");
+    const hours = part("h|hrs?|horas?|hours?");
+    const mins = part("m|mins?|minutos?|minutes?");
+    if (days !== null || hours !== null || mins !== null) {
+      return fromMinutes((days || 0) * 1440 + (hours || 0) * 60 + (mins || 0));
+    }
+    // Formato desconocido: se muestra tal cual, sin calcular la hora de fin.
+    return { minutes: null, end: null, text: raw };
+  }
+
+
+  _chargeDurationText(minutes) {
+    const days = Math.floor(minutes / 1440);
+    const hours = Math.floor((minutes % 1440) / 60);
+    const mins = minutes % 60;
+    const parts = [];
+    if (days) parts.push(`${days} d`);
+    if (hours) parts.push(`${hours} h`);
+    if (mins || !parts.length) parts.push(`${mins} min`);
+    return parts.join(" ");
+  }
+
+
+  _chargeEndText(end) {
+    const date = new Date(end);
+    const time = date.toLocaleTimeString(this._language(), { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const today = new Date();
+    if (date.toDateString() === today.toDateString()) return time;
+    const tomorrow = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1);
+    if (date.toDateString() === tomorrow.toDateString()) return `${this._t("charge_tomorrow")} ${time}`;
+    return `${date.toLocaleDateString(this._language(), { day: "2-digit", month: "2-digit" })} ${time}`;
+  }
+
+
+  /* Franja bajo el título: solo mientras carga. */
+  _chargeEtaMarkup() {
+    if (!this._isChargingStateActive(this._state("charging")?.state)) return "";
+    const info = this._chargeRemaining(this._state("charge_remaining"));
+    if (!info) return "";
+    const duration = info.minutes === null ? info.text : this._chargeDurationText(info.minutes);
+    // Si el dato quedó viejo y la hora ya pasó, no se muestra una hora de fin falsa.
+    const end = info.end && info.end > Date.now() ? this._chargeEndText(info.end) : "";
+    return `
+      <div class="charge-eta" data-key="charge_remaining">
+        <ha-icon icon="mdi:ev-station"></ha-icon>
+        <span class="charge-eta-item">${this._t("charge_remaining_label")} <strong data-charge-remaining>${escapeHtml(duration)}</strong></span>
+        ${end ? `<span class="charge-eta-item">${this._t("charge_end_label")} <strong data-charge-end>${escapeHtml(end)}</strong></span>` : ""}
+      </div>
+    `;
   }
 
 }

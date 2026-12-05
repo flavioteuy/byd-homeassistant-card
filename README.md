@@ -53,6 +53,7 @@ Si preferís YAML, el tipo es `custom:mi-byd-card`.
 - Para ver los botones de **valija** y **apagado** arriba de la imagen, hay que activarlos en el editor.
 - Si tu auto solo informa el estado de la valija (sin abrir ni cerrar), mapeá "Valija (estado)": se muestra en la pestaña Vehículo.
 - La ventilación de asientos funciona aunque no tengas calefacción de asientos.
+- **Tiempo restante de carga:** mientras carga, aparece bajo el título cuánto falta y la hora estimada de fin. El sensor puede dar minutos (u horas o segundos, según su unidad), `02:35`, `2 h 35 min` o la fecha y hora de fin.
 - Lo que no entre en ningún casillero va en **Datos extra** (pestaña Vehículo) o en **Acciones externas** (en la tarjeta figuran como **Más acciones**). Las acciones externas se ejecutan al tocarlas, sin pedir confirmación.
 
 ### Listar todas tus entidades
@@ -83,6 +84,7 @@ entities:
   battery: sensor.mi_auto_bateria
   range: sensor.mi_auto_autonomia
   charging: binary_sensor.mi_auto_cargando
+  charge_remaining: sensor.mi_auto_tiempo_restante_de_carga
   lock: lock.mi_auto
   doors:
     - binary_sensor.mi_auto_puerta_conductor
