@@ -109,6 +109,38 @@ Opciones que solo se cambian por YAML:
 | `climate_preset_cool` / `climate_preset_heat` | Nombres de los presets de frío y calor máximo |
 | `entity_prefix: xxx` | Autocompletar entidades llamadas `dominio.xxx_nombre` (nombres de `hass-byd-vehicle`) |
 | `hybrid: true` | Mostrar combustible |
+| `charging_tariff: ute_triple` | Costo de carga por franja horaria de UTE (ver más abajo) |
+| `charging_punta_hours: "18-22"` | Horas de la franja punta: `17-21`, `18-22` o `19-23` |
+| `charging_rate_punta` / `charging_rate_llano` / `charging_rate_valle` | Precios en $/kWh **sin IVA** (por defecto 12.034 / 5.172 / 2.443, pliego 2026) |
+| `charging_vat_percent: 22` | IVA. Con `0` los precios se usan tal cual |
+| `charging_holidays: ["MM-DD", "AAAA-MM-DD"]` | Feriados, en que la punta se cobra a precio llano. Si la ponés, reemplaza la lista de fábrica; `[]` los desactiva |
+| `charging_efficiency_percent: 90` | Solo si calculás con potencia: aproxima la energía de la pared (50 a 100) |
+
+## Costo de carga por franja horaria (UTE Triple Horario)
+
+Con `charging_tariff: ute_triple`, el diálogo de costo de carga (el ícono de billete) muestra el mes en curso dividido en **Valle**, **Llano** y **Punta**, con los kWh y el costo de cada una, la franja de ahora y el total.
+
+- **Valle:** de 00:00 a 07:00, todos los días.
+- **Punta:** cuatro horas a elección (por defecto 18 a 22), solo de lunes a viernes que no sean feriado.
+- **Llano:** el resto. Los sábados, domingos y feriados la punta se cobra como llano.
+- **Precios (2026, sin IVA):** punta 12.034, llano 5.172, valle 2.443 $/kWh, más 22 % de IVA. UTE los ajusta cada enero: actualizá `charging_rate_*`.
+- **Feriados de fábrica:** 1/1, 1/5, 18/7, 25/8 y 25/12. Carnaval y Turismo cambian cada año; agregalos con la fecha completa según el calendario de UTE (al poner `charging_holidays` la lista de fábrica se reemplaza, así que incluí también los fijos).
+- **Zona horaria:** se usa la de Home Assistant.
+
+**Cómo calcula.** Lee el historial de Home Assistant (el *recorder*) y reparte la energía por franja según la hora en que se cargó:
+
+1. Si mapeaste **Energía cargada** (kWh), suma sus aumentos.
+2. Si no, integra la **Potencia de batería** solo mientras el **Estado de carga** está activo. Se toma el valor absoluto, así que sirve aunque el signo sea al revés.
+
+Lo calculado se guarda en el navegador y después solo se pide lo nuevo.
+
+**Límites:**
+
+- Es una **estimación**. No incluye el cargo fijo mensual ni el cargo por potencia contratada.
+- El medidor de UTE mide en la pared; la potencia de la batería no cuenta las pérdidas del cargador (alrededor de un 10 %). Podés compensarlo con `charging_efficiency_percent`.
+- La primera vez solo puede reconstruir lo que el historial conserve (por defecto Home Assistant guarda unos 10 días). Si el mes ya venía avanzado, falta lo anterior.
+- Las cargas en cargadores públicos también cuentan, porque el cálculo no distingue dónde se cargó.
+- Con este modo se ignoran las tarifas AC/DC y el modo de costo por sesión: es siempre el total del mes.
 
 ## Diferencias con la original
 
@@ -119,7 +151,7 @@ Opciones que solo se cambian por YAML:
 ## A tener en cuenta
 
 - El PIN solo protege los botones de la tarjeta. Quien tenga acceso a Home Assistant puede accionar la cerradura por otro lado.
-- El costo de carga mensual se acumula en cada navegador por separado (igual que en la original).
+- El costo de carga mensual se acumula en cada navegador por separado (igual que en la original). Con el costo por franja, cada navegador lo reconstruye del historial de Home Assistant.
 
 ## Licencia
 

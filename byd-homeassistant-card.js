@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.1.0";
+const CARD_VERSION = "1.2.0";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -1395,7 +1395,20 @@ const EXTRA_I18N = {
     "trunk_label": "Trunk",
     "charge_remaining_label": "Remaining",
     "charge_end_label": "Ends",
-    "charge_tomorrow": "tomorrow"
+    "charge_tomorrow": "tomorrow",
+    "band_valle": "Off-peak",
+    "band_llano": "Standard",
+    "band_punta": "Peak",
+    "band_rest": "Rest of the day",
+    "band_weekdays": "Mon-Fri",
+    "band_now": "Now",
+    "band_with_vat": "Prices incl. VAT",
+    "band_without_vat": "Prices excl. VAT",
+    "band_needs_source": "To calculate by time band, map “Charged energy” or “Battery power” (with “Charging state”).",
+    "band_loading": "Calculating from Home Assistant history…",
+    "band_error": "Could not read Home Assistant history. Retrying in a minute.",
+    "band_note": "Estimated from Home Assistant history; fixed and power charges not included.",
+    "band_subtitle": "UTE Triple Horario tariff: energy charged this month, by band"
   },
   "es": {
     "find_car": "Buscar auto",
@@ -1460,7 +1473,20 @@ const EXTRA_I18N = {
     "open_external_actions": "Más acciones",
     "charge_remaining_label": "Restante",
     "charge_end_label": "Termina",
-    "charge_tomorrow": "mañana"
+    "charge_tomorrow": "mañana",
+    "band_valle": "Valle",
+    "band_llano": "Llano",
+    "band_punta": "Punta",
+    "band_rest": "Resto del día",
+    "band_weekdays": "lun a vie",
+    "band_now": "Ahora",
+    "band_with_vat": "Precios con IVA",
+    "band_without_vat": "Precios sin IVA",
+    "band_needs_source": "Para calcular por franja hace falta mapear “Energía cargada” o “Potencia de batería” (con “Estado de carga”).",
+    "band_loading": "Calculando con el historial de Home Assistant…",
+    "band_error": "No se pudo leer el historial de Home Assistant. Se reintenta en un minuto.",
+    "band_note": "Estimado con el historial de Home Assistant; no incluye cargo fijo ni de potencia.",
+    "band_subtitle": "Tarifa UTE Triple Horario: energía cargada en el mes, por franja"
   }
 };
 
@@ -2103,6 +2129,7 @@ class Byd3DCard extends HTMLElement {
     if (this._isChargingStateActive(this._state("charging")?.state)) {
       values.push(`charging-elapsed-minute:${Math.floor(Date.now() / 60000)}`);
     }
+    values.push(`bands:${this._bandVersion || 0}`);
     values.push(`lang:${this._language()}`);
     values.push(`cat:${this._activeCategory || "summary"}`);
     return values.join("||");
@@ -2720,6 +2747,7 @@ class Byd3DCard extends HTMLElement {
   }
 
   _chargingCostData(durationData = null) {
+    if (this._bandTariffEnabled()) return this._chargingBandCostData();
     const rawEnergyKwh = this._chargingEnergyKwh();
     const mode = this._chargingCostMode();
     const monthly = this._monthlyChargingEnergyKwh(rawEnergyKwh);
@@ -4074,9 +4102,11 @@ class Byd3DCard extends HTMLElement {
                 <ha-icon icon="mdi:close"></ha-icon>
               </button>
             </div>
-            <div class="charging-cost-dialog-subtitle">${this._t("charging_cost_subtitle")}</div>
+            <div class="charging-cost-dialog-subtitle">${chargingCostData.tariff === "bands" ? this._t("band_subtitle") : this._t("charging_cost_subtitle")}</div>
             ${
-              chargingCostData.hasEnergy
+              chargingCostData.tariff === "bands"
+                ? this._chargingBandsMarkup(chargingCostData)
+                : chargingCostData.hasEnergy
                 ? `
               <div class="charging-cost-grid">
                 <div class="charging-cost-item">
@@ -5945,6 +5975,18 @@ class Byd3DCard extends HTMLElement {
         .vehicle-metrics { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8.5em), 1fr)); }
         .seat-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16em), 1fr)); }
         .seat-title { font-size: 15px; }
+        .band-row { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; align-items: center; border-left: 4px solid rgba(255,255,255,.25); }
+        .band-row > span { min-width: 0; overflow-wrap: anywhere; }
+        .band-name { display: grid; gap: 1px; font-size: 14px; color: #f3fbff; }
+        .band-name small { font-size: 11px; font-weight: 600; color: rgba(214,232,250,.78); }
+        .band-kwh, .band-cost { font-size: 14px; font-weight: 800; color: #f3fbff; text-align: right; font-variant-numeric: tabular-nums; }
+        .band-valle { border-left-color: #4fc3f7; }
+        .band-llano { border-left-color: #ffd166; }
+        .band-punta { border-left-color: #ff6b6b; }
+        .band-total { border-left-color: rgba(123, 210, 148, .8); }
+        .band-row.now { box-shadow: 0 0 0 1px rgba(255,255,255,.4), 0 0 12px rgba(255,255,255,.12); }
+        .band-note { color: rgba(214,232,250,.78); font-size: 11px; line-height: 1.35; }
+        .charging-cost-item-label, .charging-cost-item-value { min-width: 0; overflow-wrap: anywhere; }
         .charge-eta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0 auto 8px; padding: 7px 12px; border-radius: 12px; border: 1px solid rgba(110,231,160,.45); background: rgba(46,160,96,.18); color: #e6fff0; font-size: 14px; font-weight: 700; text-align: center; }
         .charge-eta ha-icon { --mdc-icon-size: 18px; width: 18px; height: 18px; color: #7df0a8; }
         .charge-eta-item { min-width: 0; overflow-wrap: anywhere; }
@@ -6497,6 +6539,416 @@ class Byd3DCard extends HTMLElement {
         <ha-icon icon="mdi:ev-station"></ha-icon>
         <span class="charge-eta-item">${this._t("charge_remaining_label")} <strong data-charge-remaining>${escapeHtml(duration)}</strong></span>
         ${end ? `<span class="charge-eta-item">${this._t("charge_end_label")} <strong data-charge-end>${escapeHtml(end)}</strong></span>` : ""}
+      </div>
+    `;
+  }
+
+
+  /* ------------------------------------------------------------------
+     Costo por franja horaria: UTE, Tarifa Residencial Triple Horario.
+     Valle 00-07 todos los dias. Punta: 4 horas a elegir entre 17 y 23, solo
+     lunes a viernes que no sean feriado. Llano: el resto. Los fines de semana
+     y feriados la "punta" se cobra a precio llano. Precios sin IVA ($/kWh,
+     pliego 2026): punta 12,034 / llano 5,172 / valle 2,443.
+     ------------------------------------------------------------------ */
+  _bandTariffEnabled() {
+    const raw = String(this._config?.charging_tariff || "").trim().toLowerCase().replace(/[\s-]+/g, "_");
+    return ["ute_triple", "ute_triple_horario", "triple_horario", "ute"].includes(raw);
+  }
+
+  _bandRates() {
+    const positive = (value, fallback) => {
+      const n = Number(String(value ?? "").replace(",", "."));
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
+    const rawVat = this._config?.charging_vat_percent;
+    const parsedVat = rawVat === undefined || rawVat === null || rawVat === "" ? NaN : Number(String(rawVat).replace(",", "."));
+    const vat = Number.isFinite(parsedVat) ? Math.min(100, Math.max(0, parsedVat)) : 22;
+    const factor = 1 + vat / 100;
+    return {
+      vat,
+      punta: positive(this._config?.charging_rate_punta, 12.034) * factor,
+      llano: positive(this._config?.charging_rate_llano, 5.172) * factor,
+      valle: positive(this._config?.charging_rate_valle, 2.443) * factor,
+    };
+  }
+
+  _bandPuntaWindow() {
+    const raw = String(this._config?.charging_punta_hours ?? "18-22");
+    const found = raw.match(/^\s*(\d{1,2})(?::00)?\s*(?:-|–|a|to)\s*(\d{1,2})(?::00)?\s*$/i);
+    if (found) {
+      const from = Number(found[1]);
+      const to = Number(found[2]);
+      if (from >= 0 && to <= 24 && to > from) return { from, to };
+    }
+    return { from: 18, to: 22 };
+  }
+
+  _bandContext() {
+    const configured = this._config?.charging_holidays;
+    // Por defecto, los feriados fijos de Uruguay. Carnaval y Turismo cambian cada
+    // anio: se agregan por YAML con la fecha completa ("2026-02-16").
+    const list = Array.isArray(configured) ? configured : ["01-01", "05-01", "07-18", "08-25", "12-25"];
+    const holidays = new Set(
+      list
+        .map((item) => (item instanceof Date && !Number.isNaN(item.getTime()) ? item.toISOString().slice(0, 10) : String(item).trim()))
+        .filter(Boolean)
+    );
+    return { holidays, ...this._bandPuntaWindow() };
+  }
+
+  _bandZoneParts(ms) {
+    const zone = this._hass?.config?.time_zone || "";
+    this._bandFormatters = this._bandFormatters || {};
+    let format = this._bandFormatters[zone];
+    if (!format) {
+      const make = (timeZone) =>
+        new Intl.DateTimeFormat("en-US", {
+          ...(timeZone ? { timeZone } : {}),
+          hourCycle: "h23",
+          year: "numeric",
+          month: "2-digit",
+          day: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          weekday: "short",
+        });
+      try {
+        format = make(zone);
+      } catch (_err) {
+        format = make("");
+      }
+      this._bandFormatters[zone] = format;
+    }
+    const out = {};
+    for (const part of format.formatToParts(new Date(ms))) out[part.type] = part.value;
+    return {
+      year: out.year,
+      month: out.month,
+      day: out.day,
+      hour: Number(out.hour) % 24,
+      minute: Number(out.minute),
+      second: Number(out.second),
+      weekday: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].indexOf(out.weekday) + 1,
+    };
+  }
+
+  _bandFromParts(parts, ctx) {
+    if (parts.hour < 7) return "valle";
+    if (parts.weekday >= 1 && parts.weekday <= 5) {
+      const holiday =
+        ctx.holidays.has(`${parts.year}-${parts.month}-${parts.day}`) || ctx.holidays.has(`${parts.month}-${parts.day}`);
+      if (!holiday && parts.hour >= ctx.from && parts.hour < ctx.to) return "punta";
+    }
+    return "llano";
+  }
+
+  _bandAt(ms) {
+    return this._bandFromParts(this._bandZoneParts(ms), this._bandContext());
+  }
+
+  /* Reparte un intervalo en milisegundos por franja (las franjas son horas enteras). */
+  _bandSplit(startMs, endMs, ctx) {
+    const out = { punta: 0, llano: 0, valle: 0 };
+    let t = startMs;
+    let guard = 0;
+    while (t < endMs && guard++ < 24 * 62) {
+      const parts = this._bandZoneParts(t);
+      const toNextHour = 3600000 - ((parts.minute * 60 + parts.second) * 1000 + (((t % 1000) + 1000) % 1000));
+      const next = Math.min(endMs, t + toNextHour);
+      out[this._bandFromParts(parts, ctx)] += next - t;
+      t = next;
+    }
+    return out;
+  }
+
+  _bandMonthKey(ms) {
+    const parts = this._bandZoneParts(ms);
+    return `${parts.year}-${parts.month}`;
+  }
+
+  _bandMonthStart(ms) {
+    const p = this._bandZoneParts(ms);
+    const sinceStart = (Number(p.day) - 1) * 86400000 + p.hour * 3600000 + p.minute * 60000 + p.second * 1000 + (((ms % 1000) + 1000) % 1000);
+    return ms - sinceStart;
+  }
+
+  /* De donde sale la energia: un sensor de kWh o, si no hay, la potencia de la bateria. */
+  _bandSource() {
+    const states = this._hass?.states || {};
+    const energyId = this._resolveEntity("charging_energy");
+    if (energyId && states[energyId]) {
+      const unit = this._normalizeEnergySensorUnit(states[energyId].attributes?.unit_of_measurement) || "kwh";
+      return { kind: "energy", entityId: energyId, factor: this._convertEnergyUnit(1, unit, "kwh") };
+    }
+    const powerId = this._resolveEntity("battery_power");
+    const chargingId = this._resolveEntity("charging");
+    if (powerId && chargingId && states[powerId] && states[chargingId]) {
+      const unit = String(states[powerId].attributes?.unit_of_measurement || "W").trim().toLowerCase();
+      const factor = unit === "kw" ? 1000 : unit === "mw" ? 1000000 : 1;
+      return { kind: "power", entityId: powerId, chargingId, factor };
+    }
+    return null;
+  }
+
+  _bandEfficiency() {
+    const raw = Number(String(this._config?.charging_efficiency_percent ?? "").replace(",", "."));
+    return Number.isFinite(raw) && raw >= 50 && raw <= 100 ? raw / 100 : 1;
+  }
+
+  _bandSignature(source) {
+    const ctx = this._bandContext();
+    return JSON.stringify([source.kind, source.entityId, ctx.from, ctx.to, [...ctx.holidays].sort(), source.kind === "power" ? this._bandEfficiency() : 1]);
+  }
+
+  _bandStorageKey() {
+    const prefix = this._config?.entity_prefix || "auto";
+    const profile = this._config?.vehicle_profile || "default";
+    const path = window?.location?.pathname || "";
+    return `mibyd:charging-bands:${path}:${profile}:${prefix}`;
+  }
+
+  _loadBandTracker() {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(this._bandStorageKey()) || "null");
+      if (!parsed || typeof parsed !== "object" || !parsed.kwh) return null;
+      return parsed;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  _saveBandTracker(tracker) {
+    try {
+      window.localStorage.setItem(this._bandStorageKey(), JSON.stringify(tracker));
+    } catch (_err) {
+      // el navegador puede bloquear el almacenamiento: el calculo sigue en memoria
+    }
+  }
+
+  _bandRows(rows, fromMs) {
+    const out = [];
+    (Array.isArray(rows) ? rows : []).forEach((row, index) => {
+      if (!row || typeof row !== "object") return;
+      const state = row.s ?? row.state;
+      if (state === undefined || state === null) return;
+      let t = null;
+      for (const key of ["lu", "lc"]) {
+        if (t === null && typeof row[key] === "number") t = row[key] > 1e12 ? row[key] : row[key] * 1000;
+      }
+      for (const key of ["last_updated", "last_changed"]) {
+        if (t === null && row[key] !== undefined) {
+          const parsed = typeof row[key] === "number" ? row[key] * 1000 : Date.parse(row[key]);
+          if (Number.isFinite(parsed)) t = parsed;
+        }
+      }
+      if (t === null && index === 0) t = fromMs;
+      if (t === null) return;
+      out.push({ t: Math.max(t, fromMs), s: String(state) });
+    });
+    return out.sort((a, b) => a.t - b.t);
+  }
+
+  _bandOnIntervals(rows, toMs) {
+    const out = [];
+    let open = null;
+    for (const row of rows) {
+      const on = this._isChargingStateActive(row.s);
+      const t = Math.min(row.t, toMs);
+      if (on && open === null) open = t;
+      else if (!on && open !== null) {
+        if (t > open) out.push([open, t]);
+        open = null;
+      }
+    }
+    if (open !== null && toMs > open) out.push([open, toMs]);
+    return out;
+  }
+
+  /* Potencia (W) x tiempo, solo mientras el auto esta cargando. Cada lectura vale hasta la siguiente. */
+  _bandPowerEnergy(rows, onIntervals, toMs, factor, ctx) {
+    const total = { punta: 0, llano: 0, valle: 0 };
+    rows.forEach((row, index) => {
+      const watts = Math.abs(Number(row.s)) * factor;
+      if (!Number.isFinite(watts) || watts <= 0 || row.s.trim() === "") return;
+      const a = row.t;
+      const b = index + 1 < rows.length ? rows[index + 1].t : toMs;
+      for (const [from, to] of onIntervals) {
+        const x = Math.max(a, from);
+        const y = Math.min(b, to);
+        if (y <= x) continue;
+        const split = this._bandSplit(x, y, ctx);
+        for (const key of Object.keys(total)) total[key] += (watts / 1000) * (split[key] / 3600000);
+      }
+    });
+    return total;
+  }
+
+  /* Sensor de kWh de la carga: cada aumento se reparte por franja segun el tiempo en que ocurrio. */
+  _bandEnergyDeltas(rows, factor, ctx) {
+    const total = { punta: 0, llano: 0, valle: 0 };
+    let prev = null;
+    for (const row of rows) {
+      const value = row.s.trim() === "" ? NaN : Number(row.s) * factor;
+      if (!Number.isFinite(value)) continue;
+      if (prev && row.t > prev.t) {
+        // Si el valor baja, empezo otra carga y el sensor volvio a cero.
+        const delta = value >= prev.value ? value - prev.value : value;
+        if (delta > 0 && delta < 200) {
+          const split = this._bandSplit(prev.t, row.t, ctx);
+          const span = row.t - prev.t;
+          for (const key of Object.keys(total)) total[key] += (delta * split[key]) / span;
+        }
+      }
+      prev = { t: row.t, value };
+    }
+    return total;
+  }
+
+  _refreshBandEnergy() {
+    if (this._bandBusy || typeof this._hass?.callWS !== "function") return;
+    const now = Date.now();
+    if (this._bandFailedAt && now - this._bandFailedAt < 60000) return;
+    if (now - (this._bandLastRun || 0) < (this._chargingCostDialogOpen ? 20000 : 600000)) return;
+    const source = this._bandSource();
+    if (!source) return;
+    this._bandBusy = true;
+    this._bandLastRun = now;
+    this._runBandRefresh(source, now)
+      .then(() => {
+        this._bandFailedAt = 0;
+        this._bandError = false;
+      })
+      .catch((err) => {
+        this._bandFailedAt = Date.now();
+        this._bandError = true;
+        console.warn("Mi BYD Card: no se pudo leer el historial", err);
+      })
+      .finally(() => {
+        this._bandBusy = false;
+        this._bandVersion = (this._bandVersion || 0) + 1;
+        if (this.isConnected && this._config) this._render();
+      });
+  }
+
+  async _runBandRefresh(source, now) {
+    const signature = this._bandSignature(source);
+    const monthKey = this._bandMonthKey(now);
+    const monthStart = this._bandMonthStart(now);
+    let tracker = this._bandCache || this._loadBandTracker();
+    if (!tracker || tracker.monthKey !== monthKey || tracker.signature !== signature || !Number.isFinite(tracker.computedUntil)) {
+      tracker = { monthKey, signature, computedUntil: monthStart, kwh: { punta: 0, llano: 0, valle: 0 } };
+    }
+    const from = Math.max(tracker.computedUntil, monthStart);
+    if (now - from > 1000) {
+      const entityIds = source.kind === "power" ? [source.chargingId, source.entityId] : [source.entityId];
+      const result = await this._hass.callWS({
+        type: "history/history_during_period",
+        start_time: new Date(from).toISOString(),
+        end_time: new Date(now).toISOString(),
+        entity_ids: entityIds,
+        include_start_time_state: true,
+        significant_changes_only: false,
+        minimal_response: true,
+        no_attributes: true,
+      });
+      const ctx = this._bandContext();
+      const valueRows = this._bandRows(result?.[source.entityId], from);
+      let added;
+      if (source.kind === "power") {
+        const on = this._bandOnIntervals(this._bandRows(result?.[source.chargingId], from), now);
+        added = this._bandPowerEnergy(valueRows, on, now, source.factor, ctx);
+        const efficiency = this._bandEfficiency();
+        for (const key of Object.keys(added)) added[key] /= efficiency;
+      } else {
+        added = this._bandEnergyDeltas(valueRows, source.factor, ctx);
+      }
+      for (const key of Object.keys(added)) tracker.kwh[key] = (tracker.kwh[key] || 0) + added[key];
+      tracker.computedUntil = now;
+      this._saveBandTracker(tracker);
+    }
+    this._bandCache = tracker;
+  }
+
+  _chargingBandCostData() {
+    const now = Date.now();
+    const rates = this._bandRates();
+    const source = this._bandSource();
+    const tracker = this._bandCache || this._loadBandTracker();
+    const valid = Boolean(
+      source && tracker && tracker.monthKey === this._bandMonthKey(now) && tracker.signature === this._bandSignature(source)
+    );
+    if (this._isChargingCostVisible()) {
+      // Cambio de mes o de configuracion: se recalcula enseguida, sin esperar la pausa normal.
+      if (source && !valid) this._bandLastRun = 0;
+      this._refreshBandEnergy();
+    }
+    const nowBand = this._bandAt(now);
+    const bands = ["valle", "llano", "punta"].map((key) => {
+      const kwh = valid ? Math.max(0, Number(tracker.kwh[key]) || 0) : 0;
+      return { key, kwh, rate: rates[key], cost: kwh * rates[key] };
+    });
+    return {
+      tariff: "bands",
+      hasEnergy: valid,
+      noSource: !source,
+      error: Boolean(this._bandError),
+      bands,
+      nowBand,
+      vat: rates.vat,
+      energyKwh: valid ? bands.reduce((sum, b) => sum + b.kwh, 0) : null,
+      totalCost: valid ? bands.reduce((sum, b) => sum + b.cost, 0) : null,
+      ratePerKwh: rates[nowBand],
+      chargingType: "ac",
+      chargingTypeLabel: "AC",
+      chargingTypeSource: "default",
+      energySource: source ? `history_${source.kind}` : "none",
+      mode: "monthly",
+      monthKey: valid ? tracker.monthKey : this._bandMonthKey(now),
+    };
+  }
+
+  _chargingBandsMarkup(data) {
+    if (data.noSource) return `<div class="charging-cost-empty">${this._t("band_needs_source")}</div>`;
+    if (!data.hasEnergy) return `<div class="charging-cost-empty">${this._t(data.error ? "band_error" : "band_loading")}</div>`;
+    const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
+    const money = (value) => `${currency}${value.toFixed(2)}`;
+    const pad = (n) => String(n).padStart(2, "0");
+    const { from, to } = this._bandPuntaWindow();
+    const hours = {
+      valle: "00–07 h",
+      llano: this._t("band_rest"),
+      punta: `${pad(from)}–${pad(to)} h · ${this._t("band_weekdays")}`,
+    };
+    const vatNote = data.vat > 0 ? `${this._t("band_with_vat")} ${data.vat}%` : this._t("band_without_vat");
+    const rows = data.bands
+      .map(
+        (band) => `
+          <div class="charging-cost-item band-row band-${band.key} ${band.key === data.nowBand ? "now" : ""}" data-band="${band.key}">
+            <span class="band-name"><strong>${this._t(`band_${band.key}`)}</strong><small>${hours[band.key]}</small></span>
+            <span class="band-kwh">${band.kwh.toFixed(2)} kWh</span>
+            <span class="band-cost">${money(band.cost)}</span>
+          </div>`
+      )
+      .join("");
+    return `
+      <div class="charging-cost-grid">
+        <div class="charging-cost-item">
+          <span class="charging-cost-item-label">${this._t("charging_period_value")}</span>
+          <span class="charging-cost-item-value">${this._formatChargingPeriodLabel(data.monthKey)}</span>
+        </div>
+        <div class="charging-cost-item" data-band-now>
+          <span class="charging-cost-item-label">${this._t("band_now")}: ${this._t(`band_${data.nowBand}`)}</span>
+          <span class="charging-cost-item-value">${money(data.ratePerKwh)} /kWh</span>
+        </div>
+        ${rows}
+        <div class="charging-cost-item total band-row band-total" data-band-total>
+          <span class="band-name"><strong>${this._t("charging_total_cost")}</strong></span>
+          <span class="band-kwh">${data.energyKwh.toFixed(2)} kWh</span>
+          <span class="band-cost">${money(data.totalCost)}</span>
+        </div>
+        <small class="band-note">${vatNote}. ${this._t("band_note")}</small>
       </div>
     `;
   }
