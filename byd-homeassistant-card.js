@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.2.0";
+const CARD_VERSION = "1.3.0";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -1075,6 +1075,89 @@ function canonicalState(kind, entityId, stateObj, invert = false) {
   return (invert ? !on : on) ? "on" : "off";
 }
 
+/* ---------------------------------------------------------------------------
+ * Costo por franja horaria (UTE Triple Horario): ayudas compartidas entre la
+ * card y su editor. Las horas son enteras (0 a 24). Una ventana "22-6" cruza
+ * la medianoche. Valle manda sobre Punta si se superponen.
+ * ------------------------------------------------------------------------- */
+const BAND_DEFAULT_VALLE = { from: 0, to: 7 };
+const BAND_DEFAULT_PUNTA = { from: 18, to: 22 };
+const BAND_DEFAULT_RATES = { punta: 12.034, llano: 5.172, valle: 2.443 };
+const BAND_DEFAULT_VAT = 22;
+const BAND_DEFAULT_HOLIDAYS = ["01-01", "05-01", "07-18", "08-25", "12-25"];
+
+function parseBandWindow(raw, fallback) {
+  const found = String(raw ?? "").match(/^\s*(\d{1,2})(?::00)?\s*(?:-|–|a|to)\s*(\d{1,2})(?::00)?\s*$/i);
+  if (found) {
+    let from = Number(found[1]);
+    const to = Number(found[2]);
+    if (from === 24 && to !== 24) from = 0;
+    if (from <= 24 && to <= 24 && from !== to) return { from, to };
+  }
+  return { ...fallback };
+}
+
+function bandWindowHas(win, hour) {
+  return win.from < win.to ? hour >= win.from && hour < win.to : hour >= win.from || hour < win.to;
+}
+
+/* Acepta "MM-DD", "AAAA-MM-DD", "DD/MM", "DD/MM/AAAA" y fechas de YAML. Devuelve "MM-DD" o "AAAA-MM-DD". */
+function normalizeBandHoliday(item) {
+  if (item instanceof Date) return Number.isNaN(item.getTime()) ? null : item.toISOString().slice(0, 10);
+  const raw = String(item ?? "").trim();
+  const pad = (n) => String(n).padStart(2, "0");
+  const valid = (m, d) => m >= 1 && m <= 12 && d >= 1 && d <= 31;
+  let m = raw.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m && valid(Number(m[2]), Number(m[3]))) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  m = raw.match(/^(\d{1,2})-(\d{1,2})$/);
+  if (m && valid(Number(m[1]), Number(m[2]))) return `${pad(m[1])}-${pad(m[2])}`;
+  m = raw.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
+  if (m && valid(Number(m[2]), Number(m[1]))) return m[3] ? `${m[3]}-${pad(m[2])}-${pad(m[1])}` : `${pad(m[2])}-${pad(m[1])}`;
+  return null;
+}
+
+function bandHolidayList(raw) {
+  const source = Array.isArray(raw) ? raw : BAND_DEFAULT_HOLIDAYS;
+  const out = [];
+  for (const item of source) {
+    const norm = normalizeBandHoliday(item);
+    if (norm && !out.includes(norm)) out.push(norm);
+  }
+  return out;
+}
+
+/* "25/12" o "16/02/2027" (como se escribe en Uruguay). */
+function bandHolidayLabel(norm) {
+  const parts = String(norm).split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : `${parts[1]}/${parts[0]}`;
+}
+
+/* Cómo queda repartido un día de semana: rangos por franja y si Valle y Punta se pisan. */
+function bandSchedule(valle, punta) {
+  const owner = [];
+  let overlap = false;
+  for (let h = 0; h < 24; h++) {
+    const inValle = bandWindowHas(valle, h);
+    const inPunta = bandWindowHas(punta, h);
+    if (inValle && inPunta) overlap = true;
+    owner.push(inValle ? "valle" : inPunta ? "punta" : "llano");
+  }
+  const ranges = { valle: [], punta: [], llano: [] };
+  let start = 0;
+  for (let h = 1; h <= 24; h++) {
+    if (h === 24 || owner[h] !== owner[start]) {
+      ranges[owner[start]].push([start, h]);
+      start = h;
+    }
+  }
+  return { ranges, overlap };
+}
+
+function bandRangesText(list) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return list.length ? list.map(([a, b]) => `${pad(a)}–${pad(b)}`).join(", ") : "–";
+}
+
 async function ensureHaPickers() {
   if (customElements.get("ha-selector")) return true;
   try {
@@ -1408,7 +1491,24 @@ const EXTRA_I18N = {
     "band_loading": "Calculating from Home Assistant history…",
     "band_error": "Could not read Home Assistant history. Retrying in a minute.",
     "band_note": "Estimated from Home Assistant history; fixed and power charges not included.",
-    "band_subtitle": "UTE Triple Horario tariff: energy charged this month, by band"
+    "band_subtitle": "UTE Triple Horario tariff: energy charged this month, by band",
+    "settings_band_tariff": "Charging tariff",
+    "settings_band_tariff_flat": "Flat price per kWh",
+    "settings_band_tariff_ute": "UTE Triple Horario (Off-peak / Standard / Peak)",
+    "settings_band_tariff_hint": "With this tariff the cost per kWh, AC/DC costs and the calculation mode below are ignored. It is calculated per month from Home Assistant history.",
+    "settings_band_every_day": "every day",
+    "settings_band_weekdays": "Mon-Fri, no holidays",
+    "settings_band_from": "From (h)",
+    "settings_band_to": "To (h)",
+    "settings_band_llano_hint": "Standard is whatever is outside Off-peak and Peak. On weekends and holidays Peak is billed as Standard. Whole hours from 0 to 24; if “To” is lower than “From” it crosses midnight.",
+    "settings_band_overlap": "Off-peak and Peak overlap: Off-peak wins in those hours.",
+    "settings_band_per_kwh": "$/kWh",
+    "settings_band_rates_hint": "Prices per kWh excluding VAT, as in the tariff schedule. UTE adjusts them every January.",
+    "settings_band_vat": "VAT (%)",
+    "settings_band_holidays": "Holidays",
+    "settings_band_holidays_hint": "Comma separated: 25/12 (repeats every year) or 08/02/2027 (that day only). The list replaces the built-in one; add Carnival and Tourism week.",
+    "settings_band_efficiency": "Charger efficiency (%)",
+    "settings_band_efficiency_hint": "Optional, only when calculating from battery power: 90 adds charger losses (wall energy). Empty = no adjustment."
   },
   "es": {
     "find_car": "Buscar auto",
@@ -1486,7 +1586,24 @@ const EXTRA_I18N = {
     "band_loading": "Calculando con el historial de Home Assistant…",
     "band_error": "No se pudo leer el historial de Home Assistant. Se reintenta en un minuto.",
     "band_note": "Estimado con el historial de Home Assistant; no incluye cargo fijo ni de potencia.",
-    "band_subtitle": "Tarifa UTE Triple Horario: energía cargada en el mes, por franja"
+    "band_subtitle": "Tarifa UTE Triple Horario: energía cargada en el mes, por franja",
+    "settings_band_tariff": "Tarifa de carga",
+    "settings_band_tariff_flat": "Precio fijo por kWh",
+    "settings_band_tariff_ute": "UTE Triple Horario (Valle / Llano / Punta)",
+    "settings_band_tariff_hint": "Con esta tarifa se ignoran el costo por kWh, los costos AC/DC y el modo de cálculo de más abajo. Se calcula por mes con el historial de Home Assistant.",
+    "settings_band_every_day": "todos los días",
+    "settings_band_weekdays": "lunes a viernes, sin feriados",
+    "settings_band_from": "Desde (h)",
+    "settings_band_to": "Hasta (h)",
+    "settings_band_llano_hint": "Llano es lo que queda fuera de Valle y Punta. Los sábados, domingos y feriados la Punta se cobra como Llano. Horas enteras de 0 a 24; si “Hasta” es menor que “Desde”, cruza la medianoche.",
+    "settings_band_overlap": "Valle y Punta se superponen: en esas horas gana Valle.",
+    "settings_band_per_kwh": "$/kWh",
+    "settings_band_rates_hint": "Precios por kWh sin IVA, como figuran en el pliego tarifario. UTE los ajusta cada enero.",
+    "settings_band_vat": "IVA (%)",
+    "settings_band_holidays": "Feriados",
+    "settings_band_holidays_hint": "Separados por coma: 25/12 (se repite cada año) o 08/02/2027 (solo ese día). La lista reemplaza a la de fábrica; sumá Carnaval y Turismo.",
+    "settings_band_efficiency": "Eficiencia del cargador (%)",
+    "settings_band_efficiency_hint": "Opcional, solo si calculás con la potencia de la batería: 90 suma las pérdidas del cargador (energía de pared). Vacío = sin ajuste."
   }
 };
 
@@ -6563,38 +6680,28 @@ class Byd3DCard extends HTMLElement {
     };
     const rawVat = this._config?.charging_vat_percent;
     const parsedVat = rawVat === undefined || rawVat === null || rawVat === "" ? NaN : Number(String(rawVat).replace(",", "."));
-    const vat = Number.isFinite(parsedVat) ? Math.min(100, Math.max(0, parsedVat)) : 22;
+    const vat = Number.isFinite(parsedVat) ? Math.min(100, Math.max(0, parsedVat)) : BAND_DEFAULT_VAT;
     const factor = 1 + vat / 100;
     return {
       vat,
-      punta: positive(this._config?.charging_rate_punta, 12.034) * factor,
-      llano: positive(this._config?.charging_rate_llano, 5.172) * factor,
-      valle: positive(this._config?.charging_rate_valle, 2.443) * factor,
+      punta: positive(this._config?.charging_rate_punta, BAND_DEFAULT_RATES.punta) * factor,
+      llano: positive(this._config?.charging_rate_llano, BAND_DEFAULT_RATES.llano) * factor,
+      valle: positive(this._config?.charging_rate_valle, BAND_DEFAULT_RATES.valle) * factor,
     };
   }
 
-  _bandPuntaWindow() {
-    const raw = String(this._config?.charging_punta_hours ?? "18-22");
-    const found = raw.match(/^\s*(\d{1,2})(?::00)?\s*(?:-|–|a|to)\s*(\d{1,2})(?::00)?\s*$/i);
-    if (found) {
-      const from = Number(found[1]);
-      const to = Number(found[2]);
-      if (from >= 0 && to <= 24 && to > from) return { from, to };
-    }
-    return { from: 18, to: 22 };
+  _bandWindows() {
+    return {
+      valle: parseBandWindow(this._config?.charging_valle_hours, BAND_DEFAULT_VALLE),
+      punta: parseBandWindow(this._config?.charging_punta_hours, BAND_DEFAULT_PUNTA),
+    };
   }
 
   _bandContext() {
-    const configured = this._config?.charging_holidays;
     // Por defecto, los feriados fijos de Uruguay. Carnaval y Turismo cambian cada
-    // anio: se agregan por YAML con la fecha completa ("2026-02-16").
-    const list = Array.isArray(configured) ? configured : ["01-01", "05-01", "07-18", "08-25", "12-25"];
-    const holidays = new Set(
-      list
-        .map((item) => (item instanceof Date && !Number.isNaN(item.getTime()) ? item.toISOString().slice(0, 10) : String(item).trim()))
-        .filter(Boolean)
-    );
-    return { holidays, ...this._bandPuntaWindow() };
+    // anio: se agregan con la fecha completa ("2027-02-08" o "08/02/2027").
+    const holidays = new Set(bandHolidayList(this._config?.charging_holidays));
+    return { holidays, ...this._bandWindows() };
   }
 
   _bandZoneParts(ms) {
@@ -6635,11 +6742,11 @@ class Byd3DCard extends HTMLElement {
   }
 
   _bandFromParts(parts, ctx) {
-    if (parts.hour < 7) return "valle";
+    if (bandWindowHas(ctx.valle, parts.hour)) return "valle";
     if (parts.weekday >= 1 && parts.weekday <= 5) {
       const holiday =
         ctx.holidays.has(`${parts.year}-${parts.month}-${parts.day}`) || ctx.holidays.has(`${parts.month}-${parts.day}`);
-      if (!holiday && parts.hour >= ctx.from && parts.hour < ctx.to) return "punta";
+      if (!holiday && bandWindowHas(ctx.punta, parts.hour)) return "punta";
     }
     return "llano";
   }
@@ -6699,7 +6806,16 @@ class Byd3DCard extends HTMLElement {
 
   _bandSignature(source) {
     const ctx = this._bandContext();
-    return JSON.stringify([source.kind, source.entityId, ctx.from, ctx.to, [...ctx.holidays].sort(), source.kind === "power" ? this._bandEfficiency() : 1]);
+    return JSON.stringify([
+      source.kind,
+      source.entityId,
+      ctx.valle.from,
+      ctx.valle.to,
+      ctx.punta.from,
+      ctx.punta.to,
+      [...ctx.holidays].sort(),
+      source.kind === "power" ? this._bandEfficiency() : 1,
+    ]);
   }
 
   _bandStorageKey() {
@@ -6915,11 +7031,11 @@ class Byd3DCard extends HTMLElement {
     const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
     const money = (value) => `${currency}${value.toFixed(2)}`;
     const pad = (n) => String(n).padStart(2, "0");
-    const { from, to } = this._bandPuntaWindow();
+    const win = this._bandWindows();
     const hours = {
-      valle: "00–07 h",
+      valle: `${pad(win.valle.from)}–${pad(win.valle.to)} h`,
       llano: this._t("band_rest"),
-      punta: `${pad(from)}–${pad(to)} h · ${this._t("band_weekdays")}`,
+      punta: `${pad(win.punta.from)}–${pad(win.punta.to)} h · ${this._t("band_weekdays")}`,
     };
     const vatNote = data.vat > 0 ? `${this._t("band_with_vat")} ${data.vat}%` : this._t("band_without_vat");
     const rows = data.bands
@@ -7803,6 +7919,7 @@ class Byd3DCardEditor extends HTMLElement {
                 <label>${this._t("settings_currency")}</label>
                 <input id="currency" type="text" value="${escapeHtml(this._config.currency || "")}" placeholder="$U" />
               </div>
+              ${this._renderBandSettings()}
               <div class="field">
                 <label>${this._t("settings_charging_cost_per_kwh")}</label>
                 <input
@@ -8596,6 +8713,21 @@ class Byd3DCardEditor extends HTMLElement {
         .slot-picker.ha { background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); border-radius: 10px; padding: 4px 6px; }
         .slot-picker ha-selector { display: block; }
         .slot-status { font-size: 11px; opacity: .7; overflow-wrap: anywhere; }
+        .editor { grid-template-columns: minmax(0, 1fr); }
+        .editor > * { min-width: 0; }
+        .band-pair { display: grid; grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 6px 8px; align-items: center; font-size: 12px; }
+        .band-pair input { width: 100%; min-width: 0; box-sizing: border-box; }
+        .band-rates { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+        .band-rates .field { min-width: 0; }
+        .band-rates input { width: 100%; min-width: 0; box-sizing: border-box; }
+        .band-summary { display: grid; gap: 4px; padding: 9px 11px; border-radius: 10px; background: rgba(13,18,27,.5); border: 1px solid rgba(157,190,220,.18); font-size: 12px; }
+        .band-summary .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; }
+        .band-summary .dot.valle { background: #4fc3f7; }
+        .band-summary .dot.llano { background: #ffd166; }
+        .band-summary .dot.punta { background: #ff6b6b; }
+        .band-summary b { margin-right: 4px; }
+        .band-warning { color: #ffb4a8; font-weight: 700; }
+        @media (max-width: 540px) { .band-rates { grid-template-columns: 1fr; } }
       </style>
     `;
 
@@ -8874,6 +9006,7 @@ class Byd3DCardEditor extends HTMLElement {
 
     this._bindCategoryOrderDnD();
     this._mountPickers();
+    this._bindBandSettings();
   }
 
   _label(item) {
@@ -8969,6 +9102,139 @@ class Byd3DCardEditor extends HTMLElement {
       this._emitChange({ entities });
     }
     this._render();
+  }
+
+
+  /* Tarifa de carga por franja horaria: campos del editor visual. */
+  _renderBandSettings() {
+    const cfg = this._config || {};
+    const on = new Set(["ute_triple", "ute_triple_horario", "triple_horario", "ute"]).has(
+      String(cfg.charging_tariff || "").trim().toLowerCase().replace(/[\s-]+/g, "_")
+    );
+    const num = (id, label, value, attrs, placeholder = "") => `
+      <div class="field">
+        <label for="${id}">${label}</label>
+        <input id="${id}" data-band-field type="number" ${attrs} value="${value === null || value === undefined ? "" : escapeHtml(String(value))}" placeholder="${escapeHtml(String(placeholder))}" />
+      </div>`;
+    const head = `
+      <div class="field">
+        <label for="band_tariff">${this._t("settings_band_tariff")}</label>
+        <select id="band_tariff" data-band-field>
+          <option value="" ${on ? "" : "selected"}>${this._t("settings_band_tariff_flat")}</option>
+          <option value="ute_triple" ${on ? "selected" : ""}>${this._t("settings_band_tariff_ute")}</option>
+        </select>
+        ${on ? `<small>${this._t("settings_band_tariff_hint")}</small>` : ""}
+      </div>`;
+    if (!on) return head;
+
+    const win = {
+      valle: parseBandWindow(cfg.charging_valle_hours, BAND_DEFAULT_VALLE),
+      punta: parseBandWindow(cfg.charging_punta_hours, BAND_DEFAULT_PUNTA),
+    };
+    const rate = (key) => {
+      const n = Number(String(cfg[`charging_rate_${key}`] ?? "").replace(",", "."));
+      return Number.isFinite(n) && n > 0 ? n : BAND_DEFAULT_RATES[key];
+    };
+    const rawVat = cfg.charging_vat_percent;
+    const parsedVat = rawVat === undefined || rawVat === null || rawVat === "" ? NaN : Number(String(rawVat).replace(",", "."));
+    const vat = Number.isFinite(parsedVat) ? Math.min(100, Math.max(0, parsedVat)) : BAND_DEFAULT_VAT;
+    const eff = Number(String(cfg.charging_efficiency_percent ?? "").replace(",", "."));
+    const holidays = bandHolidayList(cfg.charging_holidays).map(bandHolidayLabel).join(", ");
+    const schedule = bandSchedule(win.valle, win.punta);
+    const pair = (id, title, w, hint) => `
+      <div class="field band-hours">
+        <label>${title}</label>
+        <div class="band-pair">
+          <span>${this._t("settings_band_from")}</span>
+          <input id="${id}_from" data-band-field type="number" min="0" max="24" step="1" value="${w.from}" />
+          <span>${this._t("settings_band_to")}</span>
+          <input id="${id}_to" data-band-field type="number" min="0" max="24" step="1" value="${w.to}" />
+        </div>
+        ${hint ? `<small>${hint}</small>` : ""}
+      </div>`;
+    return `
+      ${head}
+      ${pair("band_valle", `${this._t("band_valle")} · ${this._t("settings_band_every_day")}`, win.valle, "")}
+      ${pair("band_punta", `${this._t("band_punta")} · ${this._t("settings_band_weekdays")}`, win.punta, "")}
+      <div class="band-summary" data-band-summary>
+        <div><span class="dot valle"></span><b>${this._t("band_valle")}</b> ${bandRangesText(schedule.ranges.valle)}</div>
+        <div><span class="dot llano"></span><b>${this._t("band_llano")}</b> ${bandRangesText(schedule.ranges.llano)}</div>
+        <div><span class="dot punta"></span><b>${this._t("band_punta")}</b> ${bandRangesText(schedule.ranges.punta)}</div>
+        <small>${this._t("settings_band_llano_hint")}</small>
+        ${schedule.overlap ? `<small class="band-warning">${this._t("settings_band_overlap")}</small>` : ""}
+      </div>
+      <div class="band-rates">
+        ${num("band_rate_valle", `${this._t("band_valle")} (${this._t("settings_band_per_kwh")})`, rate("valle"), 'min="0" step="0.001"', BAND_DEFAULT_RATES.valle)}
+        ${num("band_rate_llano", `${this._t("band_llano")} (${this._t("settings_band_per_kwh")})`, rate("llano"), 'min="0" step="0.001"', BAND_DEFAULT_RATES.llano)}
+        ${num("band_rate_punta", `${this._t("band_punta")} (${this._t("settings_band_per_kwh")})`, rate("punta"), 'min="0" step="0.001"', BAND_DEFAULT_RATES.punta)}
+      </div>
+      <small>${this._t("settings_band_rates_hint")}</small>
+      ${num("band_vat", this._t("settings_band_vat"), vat, 'min="0" max="100" step="0.1"', BAND_DEFAULT_VAT)}
+      <div class="field">
+        <label for="band_holidays">${this._t("settings_band_holidays")}</label>
+        <input id="band_holidays" data-band-field type="text" value="${escapeHtml(holidays)}" placeholder="01/01, 08/02/2027" />
+        <small>${this._t("settings_band_holidays_hint")}</small>
+      </div>
+      ${num("band_efficiency", this._t("settings_band_efficiency"), Number.isFinite(eff) && eff >= 50 && eff <= 100 ? eff : "", 'min="50" max="100" step="1"', "100")}
+      <small>${this._t("settings_band_efficiency_hint")}</small>`;
+  }
+
+  /* Lee los campos y guarda solo lo que se aparta de lo de fábrica, para que el YAML quede corto. */
+  _commitBandSettings() {
+    const root = this.shadowRoot;
+    const get = (id) => root.getElementById(id);
+    const next = { ...(this._config || {}) };
+    const setOrDrop = (key, value, isDefault) => {
+      if (value === null || value === undefined || value === "" || isDefault) delete next[key];
+      else next[key] = value;
+    };
+    const tariff = get("band_tariff")?.value === "ute_triple" ? "ute_triple" : "";
+    setOrDrop("charging_tariff", tariff, false);
+    if (tariff && get("band_valle_from")) {
+      const hours = (id) => {
+        const raw = get(id)?.value;
+        return raw === "" || raw === undefined ? NaN : Number(raw);
+      };
+      const windowOf = (id, fallback) => {
+        const from = hours(`${id}_from`);
+        const to = hours(`${id}_to`);
+        const win = Number.isInteger(from) && Number.isInteger(to) ? parseBandWindow(`${from}-${to}`, fallback) : fallback;
+        return win;
+      };
+      const valle = windowOf("band_valle", BAND_DEFAULT_VALLE);
+      const punta = windowOf("band_punta", BAND_DEFAULT_PUNTA);
+      setOrDrop("charging_valle_hours", `${valle.from}-${valle.to}`, valle.from === BAND_DEFAULT_VALLE.from && valle.to === BAND_DEFAULT_VALLE.to);
+      setOrDrop("charging_punta_hours", `${punta.from}-${punta.to}`, punta.from === BAND_DEFAULT_PUNTA.from && punta.to === BAND_DEFAULT_PUNTA.to);
+      for (const key of ["valle", "llano", "punta"]) {
+        const raw = get(`band_rate_${key}`)?.value;
+        const n = raw === "" || raw === undefined ? NaN : Number(String(raw).replace(",", "."));
+        setOrDrop(`charging_rate_${key}`, Number.isFinite(n) && n > 0 ? n : null, Number.isFinite(n) && n === BAND_DEFAULT_RATES[key]);
+      }
+      const vatRaw = get("band_vat")?.value;
+      const vat = vatRaw === "" || vatRaw === undefined ? NaN : Number(String(vatRaw).replace(",", "."));
+      setOrDrop("charging_vat_percent", Number.isFinite(vat) ? Math.min(100, Math.max(0, vat)) : null, Number.isFinite(vat) && vat === BAND_DEFAULT_VAT);
+      const effRaw = get("band_efficiency")?.value;
+      const eff = effRaw === "" || effRaw === undefined ? NaN : Number(String(effRaw).replace(",", "."));
+      setOrDrop("charging_efficiency_percent", Number.isFinite(eff) && eff >= 50 && eff <= 100 ? eff : null, Number.isFinite(eff) && eff === 100);
+      const holidayText = get("band_holidays")?.value ?? "";
+      const list = [];
+      for (const token of holidayText.split(/[\s,;]+/).filter(Boolean)) {
+        const norm = normalizeBandHoliday(token);
+        if (norm && !list.includes(norm)) list.push(norm);
+      }
+      const sameAsDefault = list.length === BAND_DEFAULT_HOLIDAYS.length && BAND_DEFAULT_HOLIDAYS.every((d) => list.includes(d));
+      if (sameAsDefault) delete next.charging_holidays;
+      else next.charging_holidays = list;
+    }
+    this._config = next;
+    this._emitChange({});
+    this._render();
+  }
+
+  _bindBandSettings() {
+    this.shadowRoot.querySelectorAll("[data-band-field]").forEach((field) => {
+      field.addEventListener("change", () => this._commitBandSettings());
+    });
   }
 
   _mountPickers() {

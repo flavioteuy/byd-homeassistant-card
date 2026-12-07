@@ -110,22 +110,34 @@ Opciones que solo se cambian por YAML:
 | `entity_prefix: xxx` | Autocompletar entidades llamadas `dominio.xxx_nombre` (nombres de `hass-byd-vehicle`) |
 | `hybrid: true` | Mostrar combustible |
 | `charging_tariff: ute_triple` | Costo de carga por franja horaria de UTE (ver más abajo) |
-| `charging_punta_hours: "18-22"` | Horas de la franja punta: `17-21`, `18-22` o `19-23` |
-| `charging_rate_punta` / `charging_rate_llano` / `charging_rate_valle` | Precios en $/kWh **sin IVA** (por defecto 12.034 / 5.172 / 2.443, pliego 2026) |
-| `charging_vat_percent: 22` | IVA. Con `0` los precios se usan tal cual |
-| `charging_holidays: ["MM-DD", "AAAA-MM-DD"]` | Feriados, en que la punta se cobra a precio llano. Si la ponés, reemplaza la lista de fábrica; `[]` los desactiva |
-| `charging_efficiency_percent: 90` | Solo si calculás con potencia: aproxima la energía de la pared (50 a 100) |
 
 ## Costo de carga por franja horaria (UTE Triple Horario)
 
-Con `charging_tariff: ute_triple`, el diálogo de costo de carga (el ícono de billete) muestra el mes en curso dividido en **Valle**, **Llano** y **Punta**, con los kWh y el costo de cada una, la franja de ahora y el total.
+Con la tarifa **UTE Triple Horario**, el diálogo de costo de carga (el ícono de billete) muestra el mes en curso dividido en **Valle**, **Llano** y **Punta**, con los kWh y el costo de cada una, la franja de ahora y el total.
 
-- **Valle:** de 00:00 a 07:00, todos los días.
-- **Punta:** cuatro horas a elección (por defecto 18 a 22), solo de lunes a viernes que no sean feriado.
-- **Llano:** el resto. Los sábados, domingos y feriados la punta se cobra como llano.
-- **Precios (2026, sin IVA):** punta 12.034, llano 5.172, valle 2.443 $/kWh, más 22 % de IVA. UTE los ajusta cada enero: actualizá `charging_rate_*`.
-- **Feriados de fábrica:** 1/1, 1/5, 18/7, 25/8 y 25/12. Carnaval y Turismo cambian cada año; agregalos con la fecha completa según el calendario de UTE (al poner `charging_holidays` la lista de fábrica se reemplaza, así que incluí también los fijos).
+**Se configura en el editor visual** de la tarjeta, en la parte de costo de carga: elegí *Tarifa de carga → UTE Triple Horario* y aparecen los horarios, los precios, el IVA, los feriados y la eficiencia. Debajo de los horarios ves cómo queda repartido el día. Solo se guarda lo que cambiás, así el YAML queda corto.
+
+- **Valle:** por defecto de 00 a 07, todos los días.
+- **Punta:** por defecto de 18 a 22, solo de lunes a viernes que no sean feriado.
+- **Llano:** lo que queda fuera de Valle y Punta. Los sábados, domingos y feriados la punta se cobra como llano.
+- **Horarios:** horas enteras de 0 a 24. Si "hasta" es menor que "desde", cruza la medianoche (por ejemplo, Valle de 23 a 6). Si Valle y Punta se superponen, gana Valle.
+- **Precios (2026, sin IVA):** punta 12.034, llano 5.172, valle 2.443 $/kWh, más 22 % de IVA. UTE los ajusta cada enero: actualizalos en el editor.
+- **Feriados de fábrica:** 1/1, 1/5, 18/7, 25/8 y 25/12. Carnaval y Turismo cambian cada año: agregalos con la fecha completa (`08/02/2027`) según el calendario de UTE. Al editar la lista se reemplaza la de fábrica, así que dejá también los fijos.
 - **Zona horaria:** se usa la de Home Assistant.
+
+Lo mismo por YAML:
+
+```yaml
+charging_tariff: ute_triple
+charging_valle_hours: "0-7"       # desde-hasta, horas enteras
+charging_punta_hours: "17-21"
+charging_rate_valle: 2.443        # $/kWh sin IVA
+charging_rate_llano: 5.172
+charging_rate_punta: 12.034
+charging_vat_percent: 22          # con 0, los precios se usan tal cual
+charging_holidays: ["01-01", "05-01", "07-18", "08-25", "12-25", "2027-02-08"]   # también acepta "25/12" y "08/02/2027"; [] = sin feriados
+charging_efficiency_percent: 90   # opcional (50 a 100), solo con potencia de batería
+```
 
 **Cómo calcula.** Lee el historial de Home Assistant (el *recorder*) y reparte la energía por franja según la hora en que se cargó:
 
