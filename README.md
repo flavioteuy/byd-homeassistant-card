@@ -75,7 +75,7 @@ type: custom:mi-byd-card
 title: BYD e2
 vehicle_profile: e2
 language: es
-currency: $U
+currency: "$"
 show_charging_cost: true
 charging_cost_per_kwh: 0
 show_trunk_button: true
@@ -109,6 +109,7 @@ Opciones que solo se cambian por YAML:
 | `climate_preset_cool` / `climate_preset_heat` | Nombres de los presets de frío y calor máximo |
 | `entity_prefix: xxx` | Autocompletar entidades llamadas `dominio.xxx_nombre` (nombres de `hass-byd-vehicle`) |
 | `hybrid: true` | Mostrar combustible |
+| `currency: "$"` | Símbolo de los importes del costo de carga. Sin configurar usa `$`. Un símbolo va pegado al número (`$66.22`); un código va con espacio (`$U 66.22`, `UYU 66.22`) |
 | `charging_tariff: ute_triple` | Costo de carga por franja horaria de UTE (ver más abajo) |
 
 ## Costo de carga por franja horaria (UTE Triple Horario)

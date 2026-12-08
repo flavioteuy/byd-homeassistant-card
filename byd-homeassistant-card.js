@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.4.0";
+const CARD_VERSION = "1.4.1";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -3826,10 +3826,10 @@ class Byd3DCard extends HTMLElement {
     const customEntities = this._customEntities();
     const chargingDurationData = this._chargingDurationData();
     const chargingCostData = this._chargingCostData(chargingDurationData);
-    const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
-    const chargingCostRateLabel = `${currency}${chargingCostData.ratePerKwh.toFixed(2)}`;
+    const money = this._moneyFormatter();
+    const chargingCostRateLabel = money(chargingCostData.ratePerKwh);
     const chargingCostEnergyLabel = chargingCostData.hasEnergy ? `${chargingCostData.energyKwh.toFixed(2)} kWh` : "-";
-    const chargingCostTotalLabel = chargingCostData.hasEnergy ? `${currency}${chargingCostData.totalCost.toFixed(2)}` : "-";
+    const chargingCostTotalLabel = chargingCostData.hasEnergy ? money(chargingCostData.totalCost) : "-";
     const chargingTypeLabel = chargingCostData.chargingTypeLabel || "-";
     const chargingDurationLabel = chargingDurationData.hasDuration
       ? this._formatDurationLabel(chargingDurationData.durationSeconds)
@@ -7093,8 +7093,7 @@ class Byd3DCard extends HTMLElement {
     if (data.range?.problem) return `<div class="charging-cost-empty">${this._t(`range_${data.range.problem}`)}</div>`;
     if (data.noSource) return `<div class="charging-cost-empty">${this._t("band_needs_source")}</div>`;
     if (!data.hasEnergy) return `<div class="charging-cost-empty">${this._t(data.error ? "band_error" : "band_loading")}</div>`;
-    const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
-    const money = (value) => `${currency}${value.toFixed(2)}`;
+    const money = this._moneyFormatter();
     const pad = (n) => String(n).padStart(2, "0");
     const win = this._bandWindows();
     const hours = {
@@ -7327,8 +7326,7 @@ class Byd3DCard extends HTMLElement {
     if (data.range?.problem) return `<div class="charging-cost-empty">${this._t(`range_${data.range.problem}`)}</div>`;
     if (data.noSource) return `<div class="charging-cost-empty">${this._t("band_needs_source")}</div>`;
     if (!data.hasEnergy) return `<div class="charging-cost-empty">${this._t(data.error ? "band_error" : "band_loading")}</div>`;
-    const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
-    const money = (value) => `${currency}${value.toFixed(2)}`;
+    const money = this._moneyFormatter();
     return `
       <div class="charging-cost-grid">
         <div class="charging-cost-item ${data.range ? "band-period-long" : ""}" data-band-period>
@@ -7351,6 +7349,17 @@ class Byd3DCard extends HTMLElement {
         ${this._bandRangeNote(data.range)}
       </div>
     `;
+  }
+
+
+
+  /* Formato de los importes del costo de carga. Sin moneda configurada se usa "$". */
+  _moneyFormatter() {
+    const symbol = String(this._config?.currency ?? "").trim() || "$";
+    // Un simbolo solo ("$", "€") va pegado al numero; un codigo ("$U", "UYU") va con espacio.
+    const glue = /[\p{L}\p{N}]/u.test(symbol) ? " " : "";
+    const prefix = `${escapeHtml(symbol)}${glue}`;
+    return (value) => `${prefix}${Number(value).toFixed(2)}`;
   }
 
 }
@@ -8201,7 +8210,7 @@ class Byd3DCardEditor extends HTMLElement {
               <label class="toggle-chip"><input id="show_shutdown_button" type="checkbox" ${normalizeShutdownButtonEnabled(this._config.show_shutdown_button) ? "checked" : ""}/> <span>${this._t("settings_show_shutdown_button")}</span></label>
               <div class="field">
                 <label>${this._t("settings_currency")}</label>
-                <input id="currency" type="text" value="${escapeHtml(this._config.currency || "")}" placeholder="$U" />
+                <input id="currency" type="text" value="${escapeHtml(this._config.currency || "")}" placeholder="$" />
               </div>
               ${this._renderBandSettings()}
               <div class="field">
