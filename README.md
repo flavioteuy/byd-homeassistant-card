@@ -139,6 +139,8 @@ charging_holidays: ["01-01", "05-01", "07-18", "08-25", "12-25", "2027-02-08"]  
 charging_efficiency_percent: 90   # opcional (50 a 100), solo con potencia de batería
 ```
 
+**Rango de fechas.** El diálogo de costo (el ícono de billete) abre siempre en **Mes actual**. Con **Personalizado** podés elegir **Desde** y **Hasta** con día, hora y minuto (en la zona horaria de Home Assistant), por ejemplo para el período de facturación de UTE. El último rango que usaste queda guardado en ese navegador y se vuelve a cargar al tocar *Personalizado*. Si el "Hasta" todavía no llegó, se cuenta hasta este momento. El máximo es de 100 días. También funciona con el precio fijo por kWh, usando el historial de Home Assistant y el precio configurado.
+
 **Cómo calcula.** Lee el historial de Home Assistant (el *recorder*) y reparte la energía por franja según la hora en que se cargó:
 
 1. Si mapeaste **Energía cargada** (kWh), suma sus aumentos.
@@ -150,9 +152,9 @@ Lo calculado se guarda en el navegador y después solo se pide lo nuevo.
 
 - Es una **estimación**. No incluye el cargo fijo mensual ni el cargo por potencia contratada.
 - El medidor de UTE mide en la pared; la potencia de la batería no cuenta las pérdidas del cargador (alrededor de un 10 %). Podés compensarlo con `charging_efficiency_percent`.
-- La primera vez solo puede reconstruir lo que el historial conserve (por defecto Home Assistant guarda unos 10 días). Si el mes ya venía avanzado, falta lo anterior.
+- La primera vez solo puede reconstruir lo que el historial conserve (por defecto Home Assistant guarda unos 10 días). Si el mes ya venía avanzado, falta lo anterior. Lo mismo vale para un rango personalizado que empiece antes.
 - Las cargas en cargadores públicos también cuentan, porque el cálculo no distingue dónde se cargó.
-- Con este modo se ignoran las tarifas AC/DC y el modo de costo por sesión: es siempre el total del mes.
+- Con este modo se ignoran las tarifas AC/DC y el modo de costo por sesión: se muestra el total del mes o del rango elegido.
 
 ## Diferencias con la original
 

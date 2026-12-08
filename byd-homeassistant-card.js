@@ -27,7 +27,7 @@
 
 const CARD_TYPE = "mi-byd-card";
 const CARD_NAME = "Mi BYD Card";
-const CARD_VERSION = "1.3.0";
+const CARD_VERSION = "1.4.0";
 const DEFAULT_ASSET_BASE_PATH = (() => {
   try {
     const base = new URL(".", import.meta.url).pathname;
@@ -1491,7 +1491,7 @@ const EXTRA_I18N = {
     "band_loading": "Calculating from Home Assistant history…",
     "band_error": "Could not read Home Assistant history. Retrying in a minute.",
     "band_note": "Estimated from Home Assistant history; fixed and power charges not included.",
-    "band_subtitle": "UTE Triple Horario tariff: energy charged this month, by band",
+    "band_subtitle": "UTE Triple Horario tariff: energy charged by band",
     "settings_band_tariff": "Charging tariff",
     "settings_band_tariff_flat": "Flat price per kWh",
     "settings_band_tariff_ute": "UTE Triple Horario (Off-peak / Standard / Peak)",
@@ -1508,7 +1508,16 @@ const EXTRA_I18N = {
     "settings_band_holidays": "Holidays",
     "settings_band_holidays_hint": "Comma separated: 25/12 (repeats every year) or 08/02/2027 (that day only). The list replaces the built-in one; add Carnival and Tourism week.",
     "settings_band_efficiency": "Charger efficiency (%)",
-    "settings_band_efficiency_hint": "Optional, only when calculating from battery power: 90 adds charger losses (wall energy). Empty = no adjustment."
+    "settings_band_efficiency_hint": "Optional, only when calculating from battery power: 90 adds charger losses (wall energy). Empty = no adjustment.",
+    "range_month": "Current month",
+    "range_custom": "Custom",
+    "range_from": "From",
+    "range_to": "To",
+    "range_invalid": "The end date must be after the start date.",
+    "range_too_long": "The maximum range is 100 days.",
+    "range_until_now": "The end date is still in the future: counting up to now.",
+    "range_old_note": "Home Assistant keeps history for only a few days (10 by default). If the start is older, the result may be incomplete.",
+    "range_flat_note": "Calculated from Home Assistant history and the configured price per kWh."
   },
   "es": {
     "find_car": "Buscar auto",
@@ -1586,7 +1595,7 @@ const EXTRA_I18N = {
     "band_loading": "Calculando con el historial de Home Assistant…",
     "band_error": "No se pudo leer el historial de Home Assistant. Se reintenta en un minuto.",
     "band_note": "Estimado con el historial de Home Assistant; no incluye cargo fijo ni de potencia.",
-    "band_subtitle": "Tarifa UTE Triple Horario: energía cargada en el mes, por franja",
+    "band_subtitle": "Tarifa UTE Triple Horario: energía cargada por franja",
     "settings_band_tariff": "Tarifa de carga",
     "settings_band_tariff_flat": "Precio fijo por kWh",
     "settings_band_tariff_ute": "UTE Triple Horario (Valle / Llano / Punta)",
@@ -1603,7 +1612,16 @@ const EXTRA_I18N = {
     "settings_band_holidays": "Feriados",
     "settings_band_holidays_hint": "Separados por coma: 25/12 (se repite cada año) o 08/02/2027 (solo ese día). La lista reemplaza a la de fábrica; sumá Carnaval y Turismo.",
     "settings_band_efficiency": "Eficiencia del cargador (%)",
-    "settings_band_efficiency_hint": "Opcional, solo si calculás con la potencia de la batería: 90 suma las pérdidas del cargador (energía de pared). Vacío = sin ajuste."
+    "settings_band_efficiency_hint": "Opcional, solo si calculás con la potencia de la batería: 90 suma las pérdidas del cargador (energía de pared). Vacío = sin ajuste.",
+    "range_month": "Mes actual",
+    "range_custom": "Personalizado",
+    "range_from": "Desde",
+    "range_to": "Hasta",
+    "range_invalid": "La fecha final tiene que ser posterior a la inicial.",
+    "range_too_long": "El rango máximo es de 100 días.",
+    "range_until_now": "La fecha final todavía no llegó: se cuenta hasta este momento.",
+    "range_old_note": "Home Assistant guarda el historial pocos días (por defecto 10). Si el inicio es más viejo, el resultado puede salir incompleto.",
+    "range_flat_note": "Calculado con el historial de Home Assistant y el precio por kWh configurado."
   }
 };
 
@@ -2865,6 +2883,7 @@ class Byd3DCard extends HTMLElement {
 
   _chargingCostData(durationData = null) {
     if (this._bandTariffEnabled()) return this._chargingBandCostData();
+    if (this._bandCustomActive()) return this._chargingRangeFlatData();
     const rawEnergyKwh = this._chargingEnergyKwh();
     const mode = this._chargingCostMode();
     const monthly = this._monthlyChargingEnergyKwh(rawEnergyKwh);
@@ -3311,6 +3330,7 @@ class Byd3DCard extends HTMLElement {
 
   _showChargingCostDialog() {
     if (!this._isChargingCostVisible()) return;
+    this._bandRangeMode = "month";
     this._chargingCostDialogOpen = true;
     this._startDialogsLiveLoop();
     this._render();
@@ -3318,6 +3338,7 @@ class Byd3DCard extends HTMLElement {
 
   _hideChargingCostDialog() {
     if (!this._chargingCostDialogOpen) return;
+    this._bandRangeMode = "month";
     this._chargingCostDialogOpen = false;
     if (!this._isAnyDialogOpen()) this._stopDialogsLiveLoop();
     this._render();
@@ -3534,6 +3555,11 @@ class Byd3DCard extends HTMLElement {
   _render() {
     if (!this.shadowRoot) return;
     if (!this._config) return;
+    // Mientras se edita una fecha no se redibuja (se perderia lo escrito): queda pendiente hasta salir del campo.
+    if (this._bandRangeEditing()) {
+      this._bandRenderDeferred = true;
+      return;
+    }
 
     // Clean up expired button feedbacks
     if (this._buttonFeedbacks) {
@@ -4220,9 +4246,12 @@ class Byd3DCard extends HTMLElement {
               </button>
             </div>
             <div class="charging-cost-dialog-subtitle">${chargingCostData.tariff === "bands" ? this._t("band_subtitle") : this._t("charging_cost_subtitle")}</div>
-            ${
+            ${this._chargingRangeControls()}
+            <div data-cost-results>${
               chargingCostData.tariff === "bands"
                 ? this._chargingBandsMarkup(chargingCostData)
+                : chargingCostData.tariff === "range"
+                ? this._chargingRangeFlatMarkup(chargingCostData)
                 : chargingCostData.hasEnergy
                 ? `
               <div class="charging-cost-grid">
@@ -4253,7 +4282,7 @@ class Byd3DCard extends HTMLElement {
               </div>
             `
                 : `<div class="charging-cost-empty">${this._t("charging_cost_unavailable")}</div>`
-            }
+            }</div>
             <div class="charging-cost-dialog-actions">
               <button class="dialog-btn cancel" data-cost-dialog-action="close">${this._t("close")}</button>
             </div>
@@ -6102,7 +6131,18 @@ class Byd3DCard extends HTMLElement {
         .band-punta { border-left-color: #ff6b6b; }
         .band-total { border-left-color: rgba(123, 210, 148, .8); }
         .band-row.now { box-shadow: 0 0 0 1px rgba(255,255,255,.4), 0 0 12px rgba(255,255,255,.12); }
-        .band-note { color: rgba(214,232,250,.78); font-size: 11px; line-height: 1.35; }
+        .band-note { color: rgba(214,232,250,.78); font-size: 11px; line-height: 1.35; grid-column: 1 / -1; }
+        .charging-cost-dialog-card { max-height: 100%; overflow-y: auto; box-sizing: border-box; }
+        .band-range { display: grid; gap: 8px; margin: 2px 0 10px; }
+        .band-range-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 3px; border-radius: 12px; background: rgba(13,18,27,.55); border: 1px solid rgba(157,190,220,.18); }
+        .band-range-tab { appearance: none; border: 0; border-radius: 9px; padding: 8px 6px; background: transparent; color: rgba(214,232,250,.85); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
+        .band-range-tab.active { background: rgba(120,190,255,.22); color: #fff; box-shadow: inset 0 0 0 1px rgba(160,210,255,.45); }
+        .band-range-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+        .band-range-fields label { display: grid; gap: 4px; min-width: 0; font-size: 11px; font-weight: 700; color: rgba(214,232,250,.78); }
+        .band-range-fields input { width: 100%; min-width: 0; box-sizing: border-box; padding: 8px; border-radius: 10px; border: 1px solid rgba(157,190,220,.3); background: rgba(13,18,27,.65); color: #f3fbff; font: inherit; font-size: 13px; color-scheme: dark; }
+        @media (min-width: 560px) { .band-range-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+        .charging-cost-item.band-period-long { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; justify-items: start; }
+        .charging-cost-item.band-period-long .charging-cost-item-value { text-align: left; }
         .charging-cost-item-label, .charging-cost-item-value { min-width: 0; overflow-wrap: anywhere; }
         .charge-eta { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 14px; width: fit-content; max-width: 100%; box-sizing: border-box; margin: 0 auto 8px; padding: 7px 12px; border-radius: 12px; border: 1px solid rgba(110,231,160,.45); background: rgba(46,160,96,.18); color: #e6fff0; font-size: 14px; font-weight: 700; text-align: center; }
         .charge-eta ha-icon { --mdc-icon-size: 18px; width: 18px; height: 18px; color: #7df0a8; }
@@ -6316,6 +6356,7 @@ class Byd3DCard extends HTMLElement {
         }
       });
     });
+    this._bindBandRange();
 
     this.shadowRoot.querySelectorAll("[data-custom-entity]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -6760,7 +6801,7 @@ class Byd3DCard extends HTMLElement {
     const out = { punta: 0, llano: 0, valle: 0 };
     let t = startMs;
     let guard = 0;
-    while (t < endMs && guard++ < 24 * 62) {
+    while (t < endMs && guard++ < 24 * 400) {
       const parts = this._bandZoneParts(t);
       const toNextHour = 3600000 - ((parts.minute * 60 + parts.second) * 1000 + (((t % 1000) + 1000) % 1000));
       const next = Math.min(endMs, t + toNextHour);
@@ -6818,16 +6859,16 @@ class Byd3DCard extends HTMLElement {
     ]);
   }
 
-  _bandStorageKey() {
+  _bandStorageKey(kind = "") {
     const prefix = this._config?.entity_prefix || "auto";
     const profile = this._config?.vehicle_profile || "default";
     const path = window?.location?.pathname || "";
-    return `mibyd:charging-bands:${path}:${profile}:${prefix}`;
+    return `mibyd:charging-bands:${path}:${profile}:${prefix}${kind ? `:${kind}` : ""}`;
   }
 
-  _loadBandTracker() {
+  _loadBandTracker(kind = "") {
     try {
-      const parsed = JSON.parse(window.localStorage.getItem(this._bandStorageKey()) || "null");
+      const parsed = JSON.parse(window.localStorage.getItem(this._bandStorageKey(kind)) || "null");
       if (!parsed || typeof parsed !== "object" || !parsed.kwh) return null;
       return parsed;
     } catch (_err) {
@@ -6835,9 +6876,9 @@ class Byd3DCard extends HTMLElement {
     }
   }
 
-  _saveBandTracker(tracker) {
+  _saveBandTracker(tracker, kind = "") {
     try {
-      window.localStorage.setItem(this._bandStorageKey(), JSON.stringify(tracker));
+      window.localStorage.setItem(this._bandStorageKey(kind), JSON.stringify(tracker));
     } catch (_err) {
       // el navegador puede bloquear el almacenamiento: el calculo sigue en memoria
     }
@@ -6922,16 +6963,17 @@ class Byd3DCard extends HTMLElement {
     return total;
   }
 
-  _refreshBandEnergy() {
+  _refreshBandEnergy(range = null) {
     if (this._bandBusy || typeof this._hass?.callWS !== "function") return;
     const now = Date.now();
     if (this._bandFailedAt && now - this._bandFailedAt < 60000) return;
-    if (now - (this._bandLastRun || 0) < (this._chargingCostDialogOpen ? 20000 : 600000)) return;
+    const lastKey = range ? "_bandLastRunCustom" : "_bandLastRun";
+    if (now - (this[lastKey] || 0) < (this._chargingCostDialogOpen ? 20000 : 600000)) return;
     const source = this._bandSource();
     if (!source) return;
     this._bandBusy = true;
-    this._bandLastRun = now;
-    this._runBandRefresh(source, now)
+    this[lastKey] = now;
+    this._runBandRefresh(source, now, range)
       .then(() => {
         this._bandFailedAt = 0;
         this._bandError = false;
@@ -6944,25 +6986,40 @@ class Byd3DCard extends HTMLElement {
       .finally(() => {
         this._bandBusy = false;
         this._bandVersion = (this._bandVersion || 0) + 1;
-        if (this.isConnected && this._config) this._render();
+        if (!this.isConnected || !this._config) return;
+        // Si se esta escribiendo una fecha, se actualizan solo los numeros para no cortar la edicion.
+        if (this._bandRangeEditing()) this._bandPatchResults();
+        else this._render();
       });
   }
 
-  async _runBandRefresh(source, now) {
+  async _runBandRefresh(source, now, range = null) {
     const signature = this._bandSignature(source);
+    const kind = range ? "custom" : "";
     const monthKey = this._bandMonthKey(now);
-    const monthStart = this._bandMonthStart(now);
-    let tracker = this._bandCache || this._loadBandTracker();
-    if (!tracker || tracker.monthKey !== monthKey || tracker.signature !== signature || !Number.isFinite(tracker.computedUntil)) {
-      tracker = { monthKey, signature, computedUntil: monthStart, kwh: { punta: 0, llano: 0, valle: 0 } };
+    const startMs = range ? range.startMs : this._bandMonthStart(now);
+    const endMs = range ? Math.min(range.endMs, now) : now;
+    let tracker = (range ? this._bandCustomCache : this._bandCache) || this._loadBandTracker(kind);
+    const same =
+      tracker &&
+      tracker.signature === signature &&
+      Number.isFinite(tracker.computedUntil) &&
+      (range ? tracker.rangeKey === range.key : tracker.monthKey === monthKey);
+    if (!same) {
+      tracker = {
+        ...(range ? { rangeKey: range.key } : { monthKey }),
+        signature,
+        computedUntil: startMs,
+        kwh: { punta: 0, llano: 0, valle: 0 },
+      };
     }
-    const from = Math.max(tracker.computedUntil, monthStart);
-    if (now - from > 1000) {
+    const from = Math.max(tracker.computedUntil, startMs);
+    if (endMs - from > 1000) {
       const entityIds = source.kind === "power" ? [source.chargingId, source.entityId] : [source.entityId];
       const result = await this._hass.callWS({
         type: "history/history_during_period",
         start_time: new Date(from).toISOString(),
-        end_time: new Date(now).toISOString(),
+        end_time: new Date(endMs).toISOString(),
         entity_ids: entityIds,
         include_start_time_state: true,
         significant_changes_only: false,
@@ -6973,32 +7030,38 @@ class Byd3DCard extends HTMLElement {
       const valueRows = this._bandRows(result?.[source.entityId], from);
       let added;
       if (source.kind === "power") {
-        const on = this._bandOnIntervals(this._bandRows(result?.[source.chargingId], from), now);
-        added = this._bandPowerEnergy(valueRows, on, now, source.factor, ctx);
+        const on = this._bandOnIntervals(this._bandRows(result?.[source.chargingId], from), endMs);
+        added = this._bandPowerEnergy(valueRows, on, endMs, source.factor, ctx);
         const efficiency = this._bandEfficiency();
         for (const key of Object.keys(added)) added[key] /= efficiency;
       } else {
         added = this._bandEnergyDeltas(valueRows, source.factor, ctx);
       }
       for (const key of Object.keys(added)) tracker.kwh[key] = (tracker.kwh[key] || 0) + added[key];
-      tracker.computedUntil = now;
-      this._saveBandTracker(tracker);
+      tracker.computedUntil = endMs;
+      this._saveBandTracker(tracker, kind);
     }
-    this._bandCache = tracker;
+    if (range) this._bandCustomCache = tracker;
+    else this._bandCache = tracker;
   }
 
   _chargingBandCostData() {
     const now = Date.now();
+    const range = this._bandCustomActive() ? this._bandRangeState(now) : null;
     const rates = this._bandRates();
     const source = this._bandSource();
-    const tracker = this._bandCache || this._loadBandTracker();
-    const valid = Boolean(
-      source && tracker && tracker.monthKey === this._bandMonthKey(now) && tracker.signature === this._bandSignature(source)
+    const tracker = range ? this._bandCustomCache || this._loadBandTracker("custom") : this._bandCache || this._loadBandTracker();
+    const matches = Boolean(
+      source &&
+        tracker &&
+        tracker.signature === this._bandSignature(source) &&
+        (range ? tracker.rangeKey === range.key : tracker.monthKey === this._bandMonthKey(now))
     );
-    if (this._isChargingCostVisible()) {
-      // Cambio de mes o de configuracion: se recalcula enseguida, sin esperar la pausa normal.
-      if (source && !valid) this._bandLastRun = 0;
-      this._refreshBandEnergy();
+    const valid = matches && !(range && range.problem);
+    if (source && this._isChargingCostVisible() && !(range && range.problem)) {
+      // Cambio de mes, de rango o de configuracion: se recalcula enseguida, sin esperar la pausa normal.
+      if (!matches) this[range ? "_bandLastRunCustom" : "_bandLastRun"] = 0;
+      this._refreshBandEnergy(range);
     }
     const nowBand = this._bandAt(now);
     const bands = ["valle", "llano", "punta"].map((key) => {
@@ -7013,6 +7076,7 @@ class Byd3DCard extends HTMLElement {
       bands,
       nowBand,
       vat: rates.vat,
+      range,
       energyKwh: valid ? bands.reduce((sum, b) => sum + b.kwh, 0) : null,
       totalCost: valid ? bands.reduce((sum, b) => sum + b.cost, 0) : null,
       ratePerKwh: rates[nowBand],
@@ -7020,12 +7084,13 @@ class Byd3DCard extends HTMLElement {
       chargingTypeLabel: "AC",
       chargingTypeSource: "default",
       energySource: source ? `history_${source.kind}` : "none",
-      mode: "monthly",
-      monthKey: valid ? tracker.monthKey : this._bandMonthKey(now),
+      mode: range ? "range" : "monthly",
+      monthKey: range ? "" : valid ? tracker.monthKey : this._bandMonthKey(now),
     };
   }
 
   _chargingBandsMarkup(data) {
+    if (data.range?.problem) return `<div class="charging-cost-empty">${this._t(`range_${data.range.problem}`)}</div>`;
     if (data.noSource) return `<div class="charging-cost-empty">${this._t("band_needs_source")}</div>`;
     if (!data.hasEnergy) return `<div class="charging-cost-empty">${this._t(data.error ? "band_error" : "band_loading")}</div>`;
     const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
@@ -7038,6 +7103,7 @@ class Byd3DCard extends HTMLElement {
       punta: `${pad(win.punta.from)}–${pad(win.punta.to)} h · ${this._t("band_weekdays")}`,
     };
     const vatNote = data.vat > 0 ? `${this._t("band_with_vat")} ${data.vat}%` : this._t("band_without_vat");
+    const period = data.range ? escapeHtml(data.range.label) : this._formatChargingPeriodLabel(data.monthKey);
     const rows = data.bands
       .map(
         (band) => `
@@ -7050,9 +7116,9 @@ class Byd3DCard extends HTMLElement {
       .join("");
     return `
       <div class="charging-cost-grid">
-        <div class="charging-cost-item">
+        <div class="charging-cost-item ${data.range ? "band-period-long" : ""}" data-band-period>
           <span class="charging-cost-item-label">${this._t("charging_period_value")}</span>
-          <span class="charging-cost-item-value">${this._formatChargingPeriodLabel(data.monthKey)}</span>
+          <span class="charging-cost-item-value">${period}</span>
         </div>
         <div class="charging-cost-item" data-band-now>
           <span class="charging-cost-item-label">${this._t("band_now")}: ${this._t(`band_${data.nowBand}`)}</span>
@@ -7065,6 +7131,224 @@ class Byd3DCard extends HTMLElement {
           <span class="band-cost">${money(data.totalCost)}</span>
         </div>
         <small class="band-note">${vatNote}. ${this._t("band_note")}</small>
+        ${this._bandRangeNote(data.range)}
+      </div>
+    `;
+  }
+
+
+
+  /* ------------------------------------------------------------------
+     Rango de fechas del dialogo de costo: por defecto el mes en curso; en
+     "Personalizado" se elige desde/hasta con dia, hora y minuto (hora de HA).
+     ------------------------------------------------------------------ */
+  _bandZonedToMs(year, month, day, hour, minute) {
+    const wall = Date.UTC(year, month - 1, day, hour, minute, 0, 0);
+    let guess = wall;
+    for (let i = 0; i < 3; i++) {
+      const p = this._bandZoneParts(guess);
+      const shown = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), p.hour, p.minute, p.second, 0);
+      const next = wall - (shown - guess);
+      if (next === guess) break;
+      guess = next;
+    }
+    return guess;
+  }
+
+  _bandInputToMs(value) {
+    const m = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    if (!m) return null;
+    const ms = this._bandZonedToMs(Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+    return Number.isFinite(ms) ? ms : null;
+  }
+
+  _bandMsToInput(ms) {
+    const p = this._bandZoneParts(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${p.year}-${p.month}-${p.day}T${pad(p.hour)}:${pad(p.minute)}`;
+  }
+
+  _bandRangeLabel(ms) {
+    const p = this._bandZoneParts(ms);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${p.day}/${p.month}/${p.year} ${pad(p.hour)}:${pad(p.minute)}`;
+  }
+
+  _bandCustomRange() {
+    if (!this._bandCustom) {
+      let stored = null;
+      try {
+        stored = JSON.parse(window.localStorage.getItem(this._bandStorageKey("range")) || "null");
+      } catch (_err) {
+        stored = null;
+      }
+      const now = Date.now();
+      if (stored && Number.isFinite(stored.startMs) && Number.isFinite(stored.endMs)) {
+        this._bandCustom = { startMs: stored.startMs, endMs: stored.endMs };
+      } else {
+        this._bandCustom = { startMs: this._bandMonthStart(now), endMs: Math.floor(now / 60000) * 60000 };
+      }
+    }
+    return this._bandCustom;
+  }
+
+  _saveBandCustomRange(range) {
+    this._bandCustom = { startMs: range.startMs, endMs: range.endMs };
+    try {
+      window.localStorage.setItem(this._bandStorageKey("range"), JSON.stringify(this._bandCustom));
+    } catch (_err) {
+      // sin almacenamiento: el rango vale solo mientras la tarjeta este abierta
+    }
+  }
+
+  _bandRangeAvailable() {
+    return Boolean(this._config?.show_charging_cost && (this._bandTariffEnabled() || this._bandSource()));
+  }
+
+  _bandCustomActive() {
+    return Boolean(this._chargingCostDialogOpen && this._bandRangeMode === "custom" && this._bandRangeAvailable());
+  }
+
+  _bandRangeState(now) {
+    const { startMs, endMs } = this._bandCustomRange();
+    let problem = "";
+    if (!(endMs > startMs)) problem = "invalid";
+    else if (endMs - startMs > 100 * 86400000) problem = "too_long";
+    return {
+      startMs,
+      endMs,
+      problem,
+      key: `${startMs}-${endMs}`,
+      untilNow: endMs > now,
+      old: startMs < now - 10 * 86400000,
+      label: `${this._bandRangeLabel(startMs)} – ${this._bandRangeLabel(endMs)}`,
+    };
+  }
+
+  _bandRangeEditing() {
+    const active = this.shadowRoot?.activeElement;
+    return Boolean(active && active.matches && active.matches("[data-range-input]"));
+  }
+
+  _bandRangeNote(range) {
+    if (!range) return "";
+    const notes = [];
+    if (range.untilNow) notes.push(this._t("range_until_now"));
+    if (range.old) notes.push(this._t("range_old_note"));
+    return notes.map((text) => `<small class="band-note">${text}</small>`).join("");
+  }
+
+  /* Actualiza solo los resultados, sin redibujar la tarjeta (asi no se pierde el campo que se esta editando). */
+  _bandPatchResults() {
+    const host = this.shadowRoot?.querySelector("[data-cost-results]");
+    if (!host) return false;
+    const data = this._chargingCostData();
+    if (data.tariff === "bands") host.innerHTML = this._chargingBandsMarkup(data);
+    else if (data.tariff === "range") host.innerHTML = this._chargingRangeFlatMarkup(data);
+    else return false;
+    return true;
+  }
+
+  _setBandRangeMode(mode) {
+    this._bandRangeMode = mode === "custom" ? "custom" : "month";
+    this._bandRenderDeferred = false;
+    this._render();
+  }
+
+  _onBandRangeInput() {
+    const root = this.shadowRoot;
+    const current = this._bandCustomRange();
+    const start = this._bandInputToMs(root.querySelector('[data-range-input="start"]')?.value);
+    const end = this._bandInputToMs(root.querySelector('[data-range-input="end"]')?.value);
+    this._saveBandCustomRange({ startMs: start ?? current.startMs, endMs: end ?? current.endMs });
+    this._bandLastRunCustom = 0;
+    this._bandFailedAt = 0;
+    if (!this._bandPatchResults()) this._render();
+  }
+
+  _bindBandRange() {
+    const root = this.shadowRoot;
+    root.querySelectorAll("[data-range-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => this._setBandRangeMode(btn.getAttribute("data-range-mode")));
+    });
+    root.querySelectorAll("[data-range-input]").forEach((input) => {
+      input.addEventListener("change", () => this._onBandRangeInput());
+      input.addEventListener("blur", () => {
+        window.setTimeout(() => {
+          if (this._bandRenderDeferred && !this._bandRangeEditing()) {
+            this._bandRenderDeferred = false;
+            this._render();
+          }
+        }, 0);
+      });
+    });
+  }
+
+  _chargingRangeControls() {
+    if (!this._bandRangeAvailable()) return "";
+    const custom = this._bandCustomActive();
+    const range = this._bandCustomRange();
+    const tab = (mode, label) => {
+      const active = (mode === "custom") === custom;
+      return `<button type="button" class="band-range-tab ${active ? "active" : ""}" data-range-mode="${mode}" aria-pressed="${active}">${label}</button>`;
+    };
+    const fields = custom
+      ? `<div class="band-range-fields">
+          <label><span>${this._t("range_from")}</span><input type="datetime-local" step="60" data-range-input="start" value="${this._bandMsToInput(range.startMs)}" /></label>
+          <label><span>${this._t("range_to")}</span><input type="datetime-local" step="60" data-range-input="end" value="${this._bandMsToInput(range.endMs)}" /></label>
+        </div>`
+      : "";
+    return `
+      <div class="band-range" data-range-controls>
+        <div class="band-range-tabs">${tab("month", this._t("range_month"))}${tab("custom", this._t("range_custom"))}</div>
+        ${fields}
+      </div>`;
+  }
+
+  /* Con precio fijo por kWh, el rango personalizado usa el mismo historial y el precio configurado. */
+  _chargingRangeFlatData() {
+    const base = this._chargingBandCostData();
+    const type = this._chargingTypeData();
+    const rate = this._chargingCostPerKwhByType(type.type);
+    const energyKwh = base.hasEnergy ? base.energyKwh : null;
+    return {
+      ...base,
+      tariff: "range",
+      ratePerKwh: rate,
+      chargingType: type.type,
+      chargingTypeLabel: type.label,
+      chargingTypeSource: type.source,
+      totalCost: energyKwh === null ? null : energyKwh * rate,
+      mode: "range",
+    };
+  }
+
+  _chargingRangeFlatMarkup(data) {
+    if (data.range?.problem) return `<div class="charging-cost-empty">${this._t(`range_${data.range.problem}`)}</div>`;
+    if (data.noSource) return `<div class="charging-cost-empty">${this._t("band_needs_source")}</div>`;
+    if (!data.hasEnergy) return `<div class="charging-cost-empty">${this._t(data.error ? "band_error" : "band_loading")}</div>`;
+    const currency = this._config.currency ? `${escapeHtml(this._config.currency)} ` : "";
+    const money = (value) => `${currency}${value.toFixed(2)}`;
+    return `
+      <div class="charging-cost-grid">
+        <div class="charging-cost-item ${data.range ? "band-period-long" : ""}" data-band-period>
+          <span class="charging-cost-item-label">${this._t("charging_period_value")}</span>
+          <span class="charging-cost-item-value">${escapeHtml(data.range.label)}</span>
+        </div>
+        <div class="charging-cost-item" data-range-energy>
+          <span class="charging-cost-item-label">${this._t("charging_consumption_value")}</span>
+          <span class="charging-cost-item-value">${data.energyKwh.toFixed(2)} kWh</span>
+        </div>
+        <div class="charging-cost-item" data-range-rate>
+          <span class="charging-cost-item-label">${this._t("charging_rate_value")}</span>
+          <span class="charging-cost-item-value">${money(data.ratePerKwh)} /kWh</span>
+        </div>
+        <div class="charging-cost-item total" data-range-total>
+          <span class="charging-cost-item-label">${this._t("charging_total_cost")}</span>
+          <span class="charging-cost-item-value">${money(data.totalCost)}</span>
+        </div>
+        <small class="band-note">${this._t("range_flat_note")}</small>
+        ${this._bandRangeNote(data.range)}
       </div>
     `;
   }
